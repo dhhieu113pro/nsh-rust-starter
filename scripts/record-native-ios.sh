@@ -9,7 +9,6 @@ xcrun simctl list runtimes
 device="$(xcrun simctl list devices available -j | jq -er '[.devices[][] | select(.isAvailable != false and (.name|startswith("iPhone")))][0].udid')"
 case "$(uname -m)" in arm64) rustup target add aarch64-apple-ios-sim ;; x86_64) rustup target add x86_64-apple-ios ;; *) exit 1 ;; esac
 xcrun simctl bootstatus "$device" -b
-xcrun simctl status_bar "$device" override --time "09:41" --dataNetwork wifi --wifiMode active --wifiBars 3 --batteryState unplugged --batteryLevel 100
 host= rec=
 cleanup() {
   if [[ -n "$rec" ]]; then kill -INT "$rec" 2>/dev/null || true; wait "$rec" || true; fi

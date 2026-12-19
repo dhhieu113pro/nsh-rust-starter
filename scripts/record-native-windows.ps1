@@ -12,7 +12,7 @@ $recorder = $null
 try {
   $options = @{
     FilePath = $nsh
-    ArgumentList = @("run","--target","windows","--port","$port","--window-size","900x760")
+    ArgumentList = @("run","--target","windows","--port","$port")
     PassThru = $true
     RedirectStandardOutput = (Join-Path $proof "windows-host.log")
     RedirectStandardError = (Join-Path $proof "windows-host-error.log")
