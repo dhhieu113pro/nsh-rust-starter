@@ -38,6 +38,8 @@ pub fn front(db:Stored<Orders>, session:Stored<Session>, logout:impl Fn()+Copy+'
     };
     let basket=signal(Vec::<CartLine>::new()); let search=signal(String::new());
     let category=signal(None::<Category>); let archive=signal(false);
+    let holding=signal(false); let held_queue=signal(false);
+    let current_held=signal(None::<crate::held::HeldKey>); let held_name=signal(String::new());
     let review=signal(false); let payment=signal(Payment::Cash);
     let tender=signal(String::new()); let void_reason=signal(String::new()); let voiding=signal(false);
     let notice=signal(String::new()); let fault=signal(String::new());
@@ -124,11 +126,52 @@ pub fn front(db:Stored<Orders>, session:Stored<Session>, logout:impl Fn()+Copy+'
                             let mut options=draft.get();
                             options.note=note.get().trim().to_owned();
                             let saved=if let Some(i)=existing {
-                                basket.update(|b|b[i].options=options); true
+                                basket.update(|b|{b[i].item=d.clone();b[i].options=options;}); true
                             } else { add(item,options) };
                             if saved { edit.set(None);fault.set(String::new()); }
                             else { fault.set("Đã đạt giới hạn số lượng trong giỏ.".into()); }
                         })).into_element()
+            } else if holding.get() {
+                view().flex_1().gap(px(9.))
+                    .child(strong("Giữ đơn chưa thanh toán",20.,TEXT))
+                    .child(label(format!("{} món · {}",details(&basket.get()).0,dong(details(&basket.get()).1)),14.,TEXT))
+                    .child(input().test_id("held-name").value(move||held_name.get()).on_change(move|v:&str|held_name.set(v.to_owned()))
+                        .placeholder("Tên gợi nhớ, ví dụ: Khách chờ bạn").min_h(px(44.)).px(px(10.)).rounded(px(10.)).bg(rgb(WHITE)))
+                    .child(label("Đơn giữ chỉ hiển thị với tài khoản của bạn và chưa tính vào doanh thu.",13.,MUTED))
+                    .child(when(move||!fault.get().is_empty(),move||label(fault.get(),13.,0xb42a29)))
+                    .child(chip("confirm-hold","Lưu đơn giữ",true,move||{
+                        match db.with(|d|d.hold(&session.get(),current_held.get(),&held_name.get(),&basket.get())){
+                            Ok(id)=>{basket.set(Vec::new());current_held.set(None);held_name.set(String::new());
+                                holding.set(false);review.set(false);fault.set(String::new());notice.set(format!("Đã giữ đơn #{id:04}."));},
+                            Err(e)=>fault.set(e),
+                        }
+                    }))
+                    .child(chip("back-hold","Về thanh toán",false,move||{holding.set(false);fault.set(String::new());})).into_element()
+            } else if held_queue.get() {
+                let available=basket.get().is_empty()&&current_held.get().is_none();
+                view().flex_1().min_h(px(0.)).gap(px(8.))
+                    .child(strong("Đơn đang giữ",20.,TEXT))
+                    .child(label(if available{"Chọn đơn để mở lại. Chưa thu tiền."}
+                        else{"Giỏ đang có đơn. Hãy giữ hoặc xử lý đơn hiện tại trước khi mở đơn khác."},13.,MUTED))
+                    .child(when(move||!fault.get().is_empty(),move||label(fault.get(),13.,0xb42a29)))
+                    .child(scroll().flex_1().child(view().gap(px(8.)).child(match db.with(|d|d.held_list(&session.get())){
+                        Err(e)=>label(e,14.,TEXT).into_element(),
+                        Ok(rows) if rows.is_empty()=>label("Chưa có đơn giữ.",14.,MUTED).into_element(),
+                        Ok(rows)=>view().gap(px(8.)).child(rows.into_iter().map(|row|{
+                            let id=row.id;let name=if row.name.is_empty(){format!("Đơn giữ #{id:04}")}else{row.name};
+                            view().p(px(10.)).rounded(px(12.)).bg(rgb(WHITE)).gap(px(5.))
+                                .child(strong(name,15.,TEXT))
+                                .child(label(format!("#{id:04} · {} món · {} · {}",row.count,dong(row.total),row.time),13.,MUTED))
+                                .child(available.then(||chip(format!("resume-held-{id}"),"Mở lại đơn",true,move||{
+                                    if !basket.get().is_empty()||current_held.get().is_some(){return;}
+                                    match db.with(|d|d.open_held(&session.get(),id)){
+                                        Ok((key,name,cart))=>{current_held.set(Some(key));held_name.set(name);basket.set(cart);
+                                            held_queue.set(false);payment.set(Payment::Cash);tender.set(String::new());fault.set(String::new());review.set(true);},
+                                        Err(e)=>fault.set(e),
+                                    }
+                                })))
+                        })).into_element(),
+                    }))).into_element()
             } else if voiding.get() {
                 view().flex_1().gap(px(9.))
                     .child(strong("Hủy đơn chưa thanh toán",20.,TEXT))
@@ -138,8 +181,8 @@ pub fn front(db:Stored<Orders>, session:Stored<Session>, logout:impl Fn()+Copy+'
                         .placeholder("Lý do hủy").min_h(px(46.)).px(px(10.)).rounded(px(10.)).bg(rgb(WHITE)))
                     .child(when(move||!fault.get().is_empty(),move||label(fault.get(),13.,0xb42a29)))
                     .child(chip("confirm-void","Xác nhận hủy đơn",true,move||{
-                        match db.with(|d|d.void_cart(&session.get(),&basket.get(),&void_reason.get())){
-                            Ok(id)=>{basket.set(Vec::new());review.set(false);voiding.set(false);notice.set(format!("Đã hủy đơn tạm #{id:04}."));fault.set(String::new());},
+                        match db.with(|d|d.void_cart(&session.get(),&basket.get(),&void_reason.get(),current_held.get())){
+                            Ok(id)=>{basket.set(Vec::new());current_held.set(None);held_name.set(String::new());review.set(false);voiding.set(false);notice.set(format!("Đã hủy đơn tạm #{id:04}."));fault.set(String::new());},
                             Err(e)=>fault.set(e),
                         }
                     }))
@@ -149,7 +192,7 @@ pub fn front(db:Stored<Orders>, session:Stored<Session>, logout:impl Fn()+Copy+'
             } else if review.get() {
                 view().flex_1().gap(px(9.))
                     .child(view().flex_row().justify_between().items_center()
-                        .child(strong("Thanh toán",23.,TEXT))
+                        .child(strong(if let Some(key)=current_held.get(){format!("Đơn giữ #{:04}",key.id)}else{"Thanh toán".into()},23.,TEXT))
                         .child(cta("Về thực đơn",WHITE,NAVY,move || {review.set(false);fault.set(String::new());})))
                     .child(scroll().flex_1().child(view().gap(px(8.)).p(px(2.))
                         .child(basket.get().into_iter().enumerate().map(|(i,l)|{
@@ -158,9 +201,16 @@ pub fn front(db:Stored<Orders>, session:Stored<Session>, logout:impl Fn()+Copy+'
                                 .child(label(l.details(),14.,TEXT))
                                 .child(view().flex_row().items_center().gap(px(5.))
                                     .child(chip(format!("edit-line-{i}"),"Sửa tùy chọn",false,move||
-                                        {note.set(editable.options.note.clone());draft.set(editable.options.clone());if let Some(item)=products.with(|rows|rows.iter().position(|p|p.code==editable.item.code)){edit.set(Some((item,Some(i))));}}))
+                                        {if let Some((item,mask))=products.with(|rows|rows.iter().enumerate()
+                                            .find(|(_,p)|p.code==editable.item.code).map(|(i,p)|(i,p.mask()))){
+                                            note.set(editable.options.note.clone());let mut opts=editable.options.clone();opts.toppings&=mask;
+                                            draft.set(opts);edit.set(Some((item,Some(i))));
+                                        }else{fault.set("Món không còn bán. Thêm món thay thế rồi bỏ món cũ, hoặc hủy đơn.".into());}}))
                                     .child(cta("−",BG,NAVY,move || basket.update(|b| {
-                                        if b[i].count==1 { b.remove(i); } else { b[i].count-=1; }
+                                        if b[i].count==1 {
+                                            if b.len()>1||current_held.get().is_none(){b.remove(i);}
+                                            else {fault.set("Dùng Hủy đơn để kết thúc đơn giữ.".into());}
+                                        }else{b[i].count-=1;}
                                     })))
                                     .child(cta("+",BLUE,WHITE,move ||basket.update(|b|b[i].count=b[i].count.saturating_add(1).min(99)))))
                         }))))
@@ -186,6 +236,7 @@ pub fn front(db:Stored<Orders>, session:Stored<Session>, logout:impl Fn()+Copy+'
                         view().flex_row().flex_wrap().gap(px(6.))
                             .child(chip("direct-prebill","In tạm tính",false,move||quote(false)))
                             .child(chip("open-prebill","Xem tạm tính",false,move||quote(true)))
+                            .child(chip("hold-cart","Giữ đơn",false,move||{fault.set(String::new());holding.set(true);}))
                             .child(chip("void-cart","Hủy đơn",false,move||{void_reason.set(String::new());fault.set(String::new());voiding.set(true);}))))
                     .child(when(move || !fault.get().is_empty(),move || label(fault.get(),13.,0xb42a29)))
                     .child(view().flex_row().items_center().justify_between().gap(px(8.)).rounded(px(15.)).bg(rgb(NAVY)).p(px(10.))
@@ -196,8 +247,8 @@ pub fn front(db:Stored<Orders>, session:Stored<Session>, logout:impl Fn()+Copy+'
                             let given=if method==Payment::Cash&&!raw.trim().is_empty(){
                                 match crate::operations::amount(&raw){Ok(n)=>Some(n),Err(e)=>{fault.set(e);return;}}
                             }else{None};
-                            match db.with(|d|d.checkout_tendered(&session.get(),&selected,method,given)) {
-                                Ok(id)=>{printer.message.set(String::new());latest_paid.set(Some(id));basket.set(Vec::new());review.set(false);fault.set(String::new());notice.set(format!("Đã lưu đơn #{id:04} · {}",dong(details(&selected).1)));},
+                            match db.with(|d|d.checkout_tendered(&session.get(),&selected,method,given,current_held.get())) {
+                                Ok(id)=>{printer.message.set(String::new());latest_paid.set(Some(id));basket.set(Vec::new());current_held.set(None);held_name.set(String::new());review.set(false);fault.set(String::new());notice.set(format!("Đã lưu đơn #{id:04} · {}",dong(details(&selected).1)));},
                                 Err(e)=>fault.set(e),
                             }
                         }))).into_element()
@@ -253,7 +304,10 @@ pub fn front(db:Stored<Orders>, session:Stored<Session>, logout:impl Fn()+Copy+'
                             .on_press(move || {payment.set(Payment::Cash);tender.set(String::new());review.set(true);})
                             .child(strong("Thanh toán",13.,WHITE)))).into_element()
             }))
-            .child(when(move||print.get().is_none()&&!voiding.get(),move||view().flex_row().gap(px(6.)).rounded(px(14.)).bg(rgb(WHITE)).p(px(5.)).shadow_sm()
-                .child(view().flex_1().child(dynamic(move ||cta("Bán hàng",if !archive.get(){GREEN}else{WHITE},if !archive.get(){WHITE}else{NAVY},move ||{edit.set(None);fault.set(String::new());archive.set(false);}))))
-                .child(view().flex_1().child(dynamic(move ||cta("Doanh thu ca",if archive.get(){GREEN}else{WHITE},if archive.get(){WHITE}else{NAVY},move ||{edit.set(None);fault.set(String::new());archive.set(true);}))))))).into_element()
+            .child(when(move||print.get().is_none()&&!voiding.get()&&!holding.get(),move||view().flex_row().gap(px(6.)).rounded(px(14.)).bg(rgb(WHITE)).p(px(5.)).shadow_sm()
+                .child(view().flex_1().child(dynamic(move ||cta("Bán hàng",if !archive.get()&&!held_queue.get(){GREEN}else{WHITE},if !archive.get()&&!held_queue.get(){WHITE}else{NAVY},move ||{edit.set(None);fault.set(String::new());archive.set(false);held_queue.set(false);}))))
+                .child(view().flex_1().child(dynamic(move||chip("held-list","Đơn giữ",held_queue.get(),move||{
+                    edit.set(None);fault.set(String::new());archive.set(false);held_queue.set(true);
+                }))))
+                .child(view().flex_1().child(dynamic(move ||cta("Doanh thu ca",if archive.get(){GREEN}else{WHITE},if archive.get(){WHITE}else{NAVY},move ||{edit.set(None);fault.set(String::new());archive.set(true);held_queue.set(false);}))))))).into_element()
 }

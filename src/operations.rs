@@ -56,7 +56,7 @@ fn cash(db:&Connection,shift:i64)->Result<(i64,i64),String>{
 }
 
 impl Orders{
-    pub fn void_cart(&mut self,s:&Session,cart:&[CartLine],why:&str)->Result<i64,String>{
+    pub fn void_cart(&mut self,s:&Session,cart:&[CartLine],why:&str,held:Option<crate::held::HeldKey>)->Result<i64,String>{
         let why=reason(why)?;
         if cart.is_empty() || cart.len()>100 || cart.iter().any(|l|l.count==0 || l.count>99 || !l.options.valid(&l.item)){
             return Err("Giỏ hàng không hợp lệ.".into());
@@ -64,6 +64,7 @@ impl Orders{
         let items=cart.iter().map(CartLine::details).collect::<Vec<_>>().join("\n");
         let total=cart.iter().map(|l|l.options.price(&l.item)*i64::from(l.count)).sum::<i64>();
         let tx=self.0.transaction_with_behavior(TransactionBehavior::Immediate).map_err(sql)?;
+        if let Some(key)=held {crate::held::consume(&tx,s,key)?;}
         let shift=auth::start_shift(&tx,s)?;
         tx.execute("INSERT INTO pos_voids(shift_id,actor_id,items,total,reason) VALUES(?1,?2,?3,?4,?5)",params![shift,s.id(),items,total,why]).map_err(sql)?;
         let id=tx.last_insert_rowid();
@@ -131,13 +132,13 @@ mod tests {
         let k=db.login(b.id,b.role,"538271").unwrap();
         let item=db.products(&s).unwrap().into_iter().find(|p|p.code=="CF03").unwrap();
         let basket=[CartLine{item,count:1,options:Options::default()}];
-        assert!(db.void_cart(&s,&basket,"").is_err());
-        assert!(db.void_cart(&k,&basket,"test").is_err());
-        db.void_cart(&s,&basket,"Khách đổi ý").unwrap();
+        assert!(db.void_cart(&s,&basket,"",None).is_err());
+        assert!(db.void_cart(&k,&basket,"test",None).is_err());
+        db.void_cart(&s,&basket,"Khách đổi ý",None).unwrap();
         assert!(db.receipts(&s).unwrap().is_empty());
-        assert!(db.checkout_tendered(&s,&basket,Payment::Cash,Some(30_000)).is_err());
-        let id=db.checkout_tendered(&s,&basket,Payment::Cash,Some(50_000)).unwrap();
-        let transfer=db.checkout_tendered(&s,&basket,Payment::Transfer,None).unwrap();
+        assert!(db.checkout_tendered(&s,&basket,Payment::Cash,Some(30_000),None).is_err());
+        let id=db.checkout_tendered(&s,&basket,Payment::Cash,Some(50_000),None).unwrap();
+        let transfer=db.checkout_tendered(&s,&basket,Payment::Transfer,None,None).unwrap();
         let original=db.paid_receipt(&s,id).unwrap();
         assert_eq!(original.cash,Some((50_000,15_000)));
         assert!(db.set_status(id,Status::Cancelled).is_err());

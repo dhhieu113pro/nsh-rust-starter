@@ -1,9 +1,9 @@
 use rusqlite::{Connection, params};
 use crate::{menu::{Category,Drink,MENU},customize::TOPPINGS};
 
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 pub struct Topping { pub id:u32, pub name:String, pub price:i64, pub active:bool }
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 pub struct Product {
     pub code:String, pub name:String, pub category:Category, pub prices:[i64;3],
     pub active:bool, pub assigned:i64, pub toppings:Vec<Topping>,

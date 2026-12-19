@@ -6,7 +6,7 @@ pub const TOPPINGS: [(&str, i64); 4] = [
 pub const LEVELS: [u8; 3] = [30, 50, 100];
 pub const SIZES: [&str; 3] = ["S","M","L"];
 
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 pub struct Options {
     pub size: usize,
     pub sugar: u8,
@@ -32,7 +32,7 @@ impl Options {
         parts.join(" · ")
     }
 }
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 pub struct CartLine { pub item: Product,pub count:u8,pub options:Options }
 impl CartLine {
     pub fn details(&self)->String {

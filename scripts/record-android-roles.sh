@@ -18,6 +18,11 @@ if [[ "${RECORD_OPERATIONS:-}" == true ]]; then
   video=So-Don-Android-Huy-Hoan-Doi-Soat.mp4
   stages=(01-void 02-change 03-count 04-refund 05-refund-drawer 06-accountant)
 fi
+if [[ "${RECORD_HELD:-}" == true ]]; then
+  test_file=AndroidHeldRecord.test.tsx
+  video=So-Don-Android-Giu-Don.mp4
+  stages=(01-hold 02-no-overwrite 03-next-sale 04-held-list 05-restored 06-receipt 07-cleared)
+fi
 remote=/sdcard/so-don-test.mp4
 "${a[@]}" shell rm -f "$remote"
 "${a[@]}" shell settings put system show_touches 1
@@ -38,7 +43,11 @@ wait "$test_pid" || result=$?
 cleanup
 rec=
 tail -120 "$out/android-role-test.log"
-[[ "$result" == "0" ]]
+if [[ "$result" != "0" ]]; then
+  # Preserve the platform crash report before the emulator is torn down.
+  "${a[@]}" logcat -d -b crash -t 300 >"$out/android-crash.log" 2>&1 || true
+  exit "$result"
+fi
 for stage in "${stages[@]}"; do test -s "$out/$stage.png"; done
 "${a[@]}" pull "$remote" "$out/$video"
 ffprobe -v error -select_streams v:0 -show_entries stream=width,height:format=duration -of json "$out/$video" >"$out/video.json"

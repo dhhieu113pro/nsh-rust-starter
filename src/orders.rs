@@ -112,6 +112,7 @@ impl Orders {
         auth::schema(&conn)?;
         catalog::schema(&mut conn)?;
         crate::operations::schema(&conn)?;
+        crate::held::schema(&conn)?;
         Ok(Self(conn))
     }
 
@@ -261,9 +262,9 @@ impl Orders {
 
     #[cfg(test)]
     pub fn checkout_custom_as(&mut self,s:&Session,cart:&[CartLine],payment:Payment)->Result<i64,String>{
-        self.checkout_tendered(s,cart,payment,None)
+        self.checkout_tendered(s,cart,payment,None,None)
     }
-    pub fn checkout_tendered(&mut self,s:&Session,cart:&[CartLine],payment:Payment,tendered:Option<i64>)->Result<i64,String>{
+    pub fn checkout_tendered(&mut self,s:&Session,cart:&[CartLine],payment:Payment,tendered:Option<i64>,held:Option<crate::held::HeldKey>)->Result<i64,String>{
         auth::check(&self.0,s,&[Role::Manager,Role::Staff])?;
         if cart.len()>100 || cart.iter().any(|l|!l.options.valid(&l.item)) {
             return Err("Tùy chọn món không hợp lệ.".into());
@@ -282,19 +283,19 @@ impl Orders {
         }
         let lines=cart.iter().map(|l| SaleLine {code:&l.item.code,name:&l.item.name,
             quantity:i64::from(l.count),price:l.options.price(&l.item)}).collect::<Vec<_>>();
-        self.checkout_impl(&lines,payment,Some(s),Some(cart),tendered)
+        self.checkout_impl(&lines,payment,Some(s),Some(cart),tendered,held)
     }
 
     #[cfg(test)]
     pub fn checkout_as(&mut self,s:&Session,lines:&[SaleLine<'_>],payment:Payment)->Result<i64,String>{
         auth::check(&self.0,s,&[Role::Manager,Role::Staff])?;
-        self.checkout_impl(lines,payment,Some(s),None,None)
+        self.checkout_impl(lines,payment,Some(s),None,None,None)
     }
     #[cfg(test)]
     fn checkout(&mut self,lines:&[SaleLine<'_>],payment:Payment)->Result<i64,String>{
-        self.checkout_impl(lines,payment,None,None,None)
+        self.checkout_impl(lines,payment,None,None,None,None)
     }
-    fn checkout_impl(&mut self, lines: &[SaleLine<'_>], payment: Payment, session:Option<&Session>, custom:Option<&[CartLine]>, tendered:Option<i64>) -> Result<i64, String> {
+    fn checkout_impl(&mut self, lines: &[SaleLine<'_>], payment: Payment, session:Option<&Session>, custom:Option<&[CartLine]>, tendered:Option<i64>, held:Option<crate::held::HeldKey>) -> Result<i64, String> {
         if lines.is_empty() { return Err("Giỏ hàng đang trống.".into()); }
         let mut total = 0_i64;
         for line in lines {
@@ -337,6 +338,7 @@ impl Orders {
             for line in lines { insert.execute(params![id,line.code,line.name,line.quantity,line.price]).map_err(|e| e.to_string())?; }
         }
         if let Some(s)=session {
+            if let Some(key)=held {crate::held::consume(&tx,s,key)?;}
             let shop=Self::read_shop(&tx)?;
             tx.execute("INSERT INTO pos_bill_header(order_id,shop_name,phone,cashier) VALUES(?1,?2,?3,?4)",
                 params![id,shop.name,shop.phone,s.name()]).map_err(|e|e.to_string())?;

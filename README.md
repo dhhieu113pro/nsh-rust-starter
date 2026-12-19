@@ -73,3 +73,11 @@ Gói Linux `.tar.gz` nằm trong `.nsh/out/`. Kiểm thử cửa sổ GTK trên 
 - Dữ liệu lưu trong SQLite. Các ca đóng trước phiên bản này không có bản đếm tiền hồi tố.
 
 Kiểm tra hồi quy: `cargo test --locked --lib`; `nsh test Operations.test.tsx`.
+
+### Giữ đơn chưa thanh toán
+
+Chọn **Giữ đơn** ở màn thanh toán, nhập tên gợi nhớ nếu muốn và lưu. Giỏ trở về trống để bán cho khách tiếp theo. Mở **Đơn giữ** để lấy lại giỏ có đủ số lượng, size, đường/đá, topping và ghi chú. Danh sách lưu trong SQLite qua đăng xuất và mở lại app, chỉ hiển thị đơn của tài khoản đang dùng.
+
+Mở lại không xóa bản lưu. Chọn **Giữ đơn** lần nữa để cập nhật, hoặc thanh toán/hủy để kết thúc. Thao tác thanh toán hay hủy và xóa đơn giữ được ghi trong cùng một giao dịch SQLite; không thể thanh toán lại từ cửa sổ cũ. Đơn giữ không tính doanh thu hay quỹ tiền mặt. Khi giá hoặc tùy chọn đã đổi trong thực đơn, quầy yêu cầu chọn lại món trước khi thu tiền.
+
+E2E: `nsh test Held.test.tsx`.
