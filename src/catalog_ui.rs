@@ -17,6 +17,7 @@ fn action(id:&str,name:impl Into<SharedString>,active:bool,go:impl Fn()+'static)
         .bg(rgb(if active{BLUE}else{PALE})).on_press(go)
         .child(label(name,14.,if active{WHITE}else{NAVY})).into_element()
 }
+// Keep input nodes outside search/result and preview rebuilds so typing retains focus.
 fn input_field(id:&str,title:&str,value:Signal<String>)->AnyElement{
     view().min_w(px(0.)).gap(px(3.)).child(label(title.to_owned(),12.,GRAY))
         .child(input().test_id(id).value(move||value.get()).on_change(move|s:&str|value.set(s.to_owned()))
@@ -62,9 +63,10 @@ pub fn screen(db:Stored<Orders>,session:Stored<Session>)->AnyElement{
                     .child(action("catalog-toppings","Topping",tab,move||{topping_tab.set(true);query.set(String::new());flash.set(String::new());}))
                     .child(if tab{action("topping-new","+ Thêm topping",true,move||topping_form(None))}
                            else{action("item-new","+ Thêm món",true,move||item_form(None))});
-                let q=folded(query.get().trim());
-                let list=if tab {
-                    let rows=toppings.into_iter().filter(|t|folded(&t.name).contains(&q)).collect::<Vec<_>>();
+                let list=dynamic(move||{
+                    let q=folded(query.get().trim());
+                    if tab {
+                    let rows=toppings.iter().filter(|t|folded(&t.name).contains(&q)).cloned().collect::<Vec<_>>();
                     view().gap(px(8.)).child(rows.is_empty().then(||label("Không tìm thấy topping.",14.,GRAY)))
                         .child(rows.into_iter().map(move|t|{
                             let id=format!("topping-edit-{}",t.id);
@@ -88,14 +90,14 @@ pub fn screen(db:Stored<Orders>,session:Stored<Session>)->AnyElement{
                                 .child(label(format!("{} · {status}",dong(p.prices[1])),12.,GREEN))
                                 .child(action(&id,"Sửa món",false,move||item_form(Some(p.clone()))))
                         }))).into_element()
-                };
+                    }
+                });
                 view().gap(px(9.)).child(nav).child(input_field("catalog-search",if tab{"Tìm topping"}else{"Tìm món hoặc mã món"},query)).child(list).into_element()
             }
             Edit::Item(id)=>{
                 let editing=id.is_some();
-                let p_for_preview=get_product(toppings.clone());
                 if preview.get(){
-                    return match p_for_preview{
+                    return match get_product(toppings.clone()){
                         Ok(p)=>card().child(label("Xem trước tại quầy",19.,NAVY))
                             .child(svg(drink_art(p.art())).w_full().h(px(100.)).object_fit(ResizeMode::Contain))
                             .child(label(p.name.clone(),20.,NAVY))
