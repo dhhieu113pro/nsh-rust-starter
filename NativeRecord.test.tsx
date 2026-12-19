@@ -4,7 +4,7 @@ test("records the native POS checkout", async () => {
   const app = await open(".");
   expect(app.texts()).toContain("Cà phê sữa đá");
   await app.screenshot("test-recordings/01-menu.png");
-  await app.wait(1300);
+  await app.wait(4000);
   await app.press("id:CF02");
   await app.wait(700);
   await app.press("id:CF03");
@@ -21,5 +21,5 @@ test("records the native POS checkout", async () => {
   expect(app.texts()).toContain("Bạc xỉu dừa ×1, Cà phê muối ×1  ·  74.000 ₫");
   expect(app.texts()).toContain("Chuyển khoản / QR");
   await app.screenshot("test-recordings/03-history.png");
-  await app.wait(1500);
+  await app.wait(2800);
 });

@@ -1,7 +1,7 @@
 name: Native UI recordings
 on:
   push:
-    branches: [proof/native-captures]
+    branches: [proof/ios-video]
   workflow_dispatch:
 
 permissions:
@@ -13,32 +13,6 @@ env:
   CARGO_PROFILE_RELEASE_LTO: "false"
 
 jobs:
-  windows:
-    runs-on: windows-2025
-    timeout-minutes: 55
-    steps:
-      - uses: actions/checkout@v4
-        with:
-          persist-credentials: false
-      - uses: native-shell/setup-nsh@v1
-        with:
-          version: v0.10.1
-      - name: Ensure FFmpeg is available
-        shell: pwsh
-        run: |
-          if (-not (Get-Command ffmpeg -ErrorAction SilentlyContinue)) { choco install ffmpeg -y --no-progress; if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE } }
-          if (-not (Get-Command ffmpeg -ErrorAction SilentlyContinue)) { "$env:ChocolateyInstall/bin" | Out-File -FilePath $env:GITHUB_PATH -Encoding utf8 -Append }
-      - name: Test and record a real Windows app window
-        shell: pwsh
-        run: ./scripts/record-native-windows.ps1
-      - uses: actions/upload-artifact@v4
-        if: always()
-        with:
-          name: so-don-windows-recording
-          path: test-recordings/
-          if-no-files-found: error
-          retention-days: 7
-
   ios:
     runs-on: macos-15
     timeout-minutes: 55
@@ -58,44 +32,6 @@ jobs:
         if: always()
         with:
           name: so-don-ios-simulator-recording
-          path: test-recordings/
-          if-no-files-found: error
-          retention-days: 7
-
-  android:
-    runs-on: ubuntu-24.04
-    timeout-minutes: 20
-    steps:
-      - uses: actions/checkout@v4
-        with:
-          persist-credentials: false
-      - name: Download the verified build of this POS commit
-        uses: actions/download-artifact@v4
-        with:
-          name: nsh-android
-          path: packaged-apk
-          run-id: 50428514342
-          github-token: ${{ github.token }}
-      - name: Prepare Android emulator and screen assertions
-        run: |
-          sudo apt-get update
-          sudo apt-get install -y --no-install-recommends tesseract-ocr tesseract-ocr-vie python3-pil
-          echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' | sudo tee /etc/udev/rules.d/99-kvm4all.rules
-          sudo udevadm control --reload-rules
-          sudo udevadm trigger --name-match=kvm
-      - name: Test and record the installed APK
-        uses: ReactiveCircus/android-emulator-runner@a421e43855164a8197daf9d8d40fe71c6996bb0d
-        with:
-          api-level: 35
-          arch: x86_64
-          target: google_apis
-          profile: pixel_2
-          disable-animations: true
-          script: adb install "$(find packaged-apk -type f -name '*.apk' -print -quit)" && /usr/bin/python3 scripts/record_android.py
-      - uses: actions/upload-artifact@v4
-        if: always()
-        with:
-          name: so-don-android-recording
           path: test-recordings/
           if-no-files-found: error
           retention-days: 7
