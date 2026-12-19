@@ -1,7 +1,7 @@
 name: Android 3-role test and recording
 on:
   push:
-    branches: [feature/roles-android]
+    branches: [feature/roles-android, feature/menu-options]
   workflow_dispatch:
 
 permissions:
@@ -24,7 +24,9 @@ jobs:
           version: v0.10.1
           components: android
       - name: Test data permissions and the role flow
-        run: nsh test App.test.tsx
+        run: |
+          cargo test --locked --lib
+          nsh test App.test.tsx
       - name: Android NDK and emulator acceleration
         run: |
           sdk="${ANDROID_HOME:-${ANDROID_SDK_ROOT:-/usr/local/lib/android/sdk}}"

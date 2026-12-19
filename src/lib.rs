@@ -1,4 +1,5 @@
 mod auth;
+mod customize;
 mod menu;
 mod orders;
 mod portal;

@@ -1,3 +1,5 @@
+use crate::customize::{CartLine, Options, SIZES};
+use crate::menu::{Category, MENU};
 use crate::auth::{self,Account,Role,Session};
 use std::path::Path;
 use rusqlite::{params, Connection, OptionalExtension};
@@ -38,7 +40,7 @@ impl From<&Order> for Draft {
 }
 
 #[derive(Clone,Debug,PartialEq,Eq)]
-pub struct Receipt { pub id:i64,pub items:String,pub total:i64,pub payment:Payment,pub staff:Option<String> }
+pub struct Receipt { pub id:i64,pub items:String,pub total:i64,pub payment:Payment,pub staff:Option<String>, pub detail_lines:Vec<String> }
 
 pub struct Orders(Connection);
 
@@ -66,6 +68,20 @@ impl Orders {
               quantity INTEGER NOT NULL CHECK(quantity BETWEEN 1 AND 99),
               unit_price INTEGER NOT NULL CHECK(unit_price >= 0),
               PRIMARY KEY(order_id, code)
+            );
+            CREATE TABLE IF NOT EXISTS pos_custom_lines (
+              order_id INTEGER NOT NULL REFERENCES pos_sales(order_id) ON DELETE CASCADE,
+              line_no INTEGER NOT NULL,
+              code TEXT NOT NULL, name TEXT NOT NULL,
+              quantity INTEGER NOT NULL CHECK(quantity BETWEEN 1 AND 99),
+              unit_price INTEGER NOT NULL CHECK(unit_price >= 0),
+              size TEXT NOT NULL CHECK(size IN ('S','M','L')),
+              sugar INTEGER CHECK(sugar IN (30,50,100)),
+              ice INTEGER CHECK(ice IN (30,50,100)),
+              toppings INTEGER NOT NULL,
+              description TEXT NOT NULL,
+              note TEXT NOT NULL CHECK(length(note) <= 200),
+              PRIMARY KEY(order_id,line_no)
             );
             PRAGMA foreign_keys=ON;",
         ).map_err(|e| e.to_string())?;
@@ -117,20 +133,40 @@ impl Orders {
         let rows=q.query_map(params![s.role().key(),s.id()],|r|Ok(Receipt{
             id:r.get(0)?,items:r.get(1)?,total:r.get(2)?,
             payment:if r.get::<_,String>(3)?=="cash"{Payment::Cash}else{Payment::Transfer},
-            staff:r.get(4)?
+            staff:r.get(4)?,detail_lines:Vec::new()
         })).map_err(|e|e.to_string())?;
-        rows.collect::<Result<_,_>>().map_err(|e|e.to_string())
+        let mut result=rows.collect::<Result<Vec<_>,_>>().map_err(|e|e.to_string())?;
+        let mut detail=self.0.prepare("SELECT name,quantity,unit_price,description,note FROM pos_custom_lines WHERE order_id=?1 ORDER BY line_no").map_err(|e|e.to_string())?;
+        for receipt in &mut result {
+            receipt.detail_lines=detail.query_map([receipt.id],|r|{
+                let (name,qty,price,opts,note):(String,i64,i64,String,String)=(r.get(0)?,r.get(1)?,r.get(2)?,r.get(3)?,r.get(4)?);
+                Ok(format!("{name} ×{qty} · {}\n{opts}{}",dong(qty*price),
+                    if note.is_empty(){String::new()}else{format!("\nGhi chú: {note}")}))
+            }).map_err(|e|e.to_string())?.collect::<Result<_,_>>().map_err(|e|e.to_string())?;
+        }
+        Ok(result)
     }
 
+    pub fn checkout_custom_as(&mut self,s:&Session,cart:&[CartLine],payment:Payment)->Result<i64,String>{
+        auth::check(&self.0,s,&[Role::Manager,Role::Staff])?;
+        if cart.len()>100 || cart.iter().any(|l|l.item>=MENU.len() || !l.options.valid(l.item)) {
+            return Err("Tùy chọn món không hợp lệ.".into());
+        }
+        let lines=cart.iter().map(|l| SaleLine {code:MENU[l.item].code,name:MENU[l.item].name,
+            quantity:i64::from(l.count),price:l.options.price(l.item)}).collect::<Vec<_>>();
+        self.checkout_impl(&lines,payment,Some(s),Some(cart))
+    }
+
+    #[cfg(test)]
     pub fn checkout_as(&mut self,s:&Session,lines:&[SaleLine<'_>],payment:Payment)->Result<i64,String>{
         auth::check(&self.0,s,&[Role::Manager,Role::Staff])?;
-        self.checkout_impl(lines,payment,Some(s))
+        self.checkout_impl(lines,payment,Some(s),None)
     }
     #[cfg(test)]
     fn checkout(&mut self,lines:&[SaleLine<'_>],payment:Payment)->Result<i64,String>{
-        self.checkout_impl(lines,payment,None)
+        self.checkout_impl(lines,payment,None,None)
     }
-    fn checkout_impl(&mut self, lines: &[SaleLine<'_>], payment: Payment, session:Option<&Session>) -> Result<i64, String> {
+    fn checkout_impl(&mut self, lines: &[SaleLine<'_>], payment: Payment, session:Option<&Session>, custom:Option<&[CartLine]>) -> Result<i64, String> {
         if lines.is_empty() { return Err("Giỏ hàng đang trống.".into()); }
         let mut total = 0_i64;
         for line in lines {
@@ -146,7 +182,18 @@ impl Orders {
         tx.execute("INSERT INTO orders(customer,item,quantity,unit_price,status) VALUES(?1,?2,1,?3,2)", params!["Khách tại quầy",summary,total]).map_err(|e| e.to_string())?;
         let id = tx.last_insert_rowid();
         tx.execute("INSERT INTO pos_sales(order_id,payment) VALUES(?1,?2)", params![id,payment.key()]).map_err(|e| e.to_string())?;
-        {
+        if let Some(cart)=custom {
+            let mut insert=tx.prepare("INSERT INTO pos_custom_lines
+                (order_id,line_no,code,name,quantity,unit_price,size,sugar,ice,toppings,description,note)
+                VALUES(?1,?2,?3,?4,?5,?6,?7,?8,?9,?10,?11,?12)").map_err(|e|e.to_string())?;
+            for (i,(line, cart)) in lines.iter().zip(cart).enumerate() {
+                let opts:&Options=&cart.options;
+                let drink=MENU[cart.item].category!=Category::Food;
+                insert.execute(params![id,i as i64,line.code,line.name,line.quantity,line.price,SIZES[opts.size].0,
+                    drink.then_some(opts.sugar),drink.then_some(opts.ice),opts.toppings,opts.description(cart.item),opts.note.trim()])
+                    .map_err(|e|e.to_string())?;
+            }
+        } else {
             let mut insert = tx.prepare("INSERT INTO pos_items(order_id,code,name,quantity,unit_price) VALUES(?1,?2,?3,?4,?5)").map_err(|e| e.to_string())?;
             for line in lines { insert.execute(params![id,line.code,line.name,line.quantity,line.price]).map_err(|e| e.to_string())?; }
         }
@@ -279,6 +326,38 @@ mod tests {
         assert!(db.login(m.id(),Role::Manager,"193527").unwrap_err().contains("60 giây"));
         let stored:String=db.0.query_row("SELECT pin_hash FROM local_accounts WHERE id=?1",[m.id()],|r|r.get(0)).unwrap();
         assert!(stored.starts_with("$argon2id$"));assert_ne!(stored,"193527");
+    }
+
+    #[test]
+    fn keeps_variants_and_customer_notes_after_sqlite_reopen() {
+        let dir=tempfile::tempdir().unwrap();
+        let path=dir.path().join("options.sqlite");
+        let mut db=Orders::open(Some(&path)).unwrap();
+        let manager=db.initialize("Manager","193527").unwrap();
+        let legacy=SaleLine {code:"CF02",name:"Bạc xỉu dừa",quantity:1,price:39000};
+        let legacy_id=db.checkout(&[legacy],Payment::Cash).unwrap();
+        let normal=Options::default();
+        assert_eq!((normal.sugar,normal.ice,normal.size),(50,50,1));
+        let custom=Options {size:2,sugar:30,ice:100,toppings:1,note:"Để riêng topping".into()};
+        let food=MENU.iter().position(|m|m.category==Category::Food).unwrap();
+        let food_opts=Options {toppings:8,note:"Không thêm hành".into(),..Options::default()};
+        let cart=[CartLine{item:1,count:1,options:normal},CartLine{item:1,count:1,options:custom},
+            CartLine{item:food,count:1,options:food_opts}];
+        let id=db.checkout_custom_as(&manager,&cart,Payment::Transfer).unwrap();
+        let bad=CartLine {item:food,count:1,options:Options{toppings:1,..Options::default()}};
+        assert!(db.checkout_custom_as(&manager,&[bad],Payment::Cash).is_err());
+        drop(db);
+        let db=Orders::open(Some(&path)).unwrap();
+        let rows=db.receipts(&db.login(manager.id(),Role::Manager,"193527").unwrap()).unwrap();
+        assert_eq!(rows.len(),2);
+        assert_eq!((rows[0].id,rows[0].total),(id,123_000));
+        assert_eq!(rows[0].detail_lines.len(),3);
+        assert!(rows[0].detail_lines[0].contains("Size M · Đường 50% · Đá 50%"));
+        assert!(rows[0].detail_lines[1].contains("Size L · Đường 30% · Đá 100% · Trân châu\nGhi chú: Để riêng topping"));
+        assert!(rows[0].detail_lines[2].contains("Thêm trứng\nGhi chú: Không thêm hành"));
+        assert!(!rows[0].detail_lines[2].contains("Đường"));
+        assert_eq!(rows[1].id,legacy_id);
+        assert!(rows[1].detail_lines.is_empty());
     }
 
     #[test]

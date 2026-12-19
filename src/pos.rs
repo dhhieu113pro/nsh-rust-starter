@@ -1,7 +1,8 @@
 use nsh_base::{button,input};
 use nsh_core::prelude::*;
 use crate::menu::{drink_art,folded,Category,MENU};
-use crate::orders::{dong,Orders,Payment,SaleLine};
+use crate::orders::{dong,Orders,Payment};
+use crate::customize::{CartLine,Options,LEVELS,SIZES,TOPPINGS};
 use crate::auth::{Role,Session};
 
 const BG:u32=0xeaf3fa; const WHITE:u32=0xffffff; const NAVY:u32=0x13253c;
@@ -20,17 +21,34 @@ fn cta(t:impl Into<SharedString>, bg:u32, fg:u32, f:impl Fn()+'static)->impl Int
         .child(strong(t,13.,fg))
 }
 
-fn details(cart:[u8;9])->(u32,i64) {
-    MENU.iter().zip(cart).fold((0,0),|(count,total),(drink,quantity)|(count+u32::from(quantity), total+drink.price*i64::from(quantity)))
+fn details(cart:&[CartLine])->(u32,i64) {
+    cart.iter().fold((0,0),|(n,total),l|(n+u32::from(l.count),total+l.options.price(l.item)*i64::from(l.count)))
+}
+fn chip(id:impl Into<SharedString>, title:impl Into<SharedString>, selected:bool, f:impl Fn()+'static)->impl IntoElement {
+    button().test_id(id).min_h(px(44.)).px(px(12.)).py(px(9.)).rounded(px(11.))
+        .justify_center().bg(rgb(if selected { BLUE } else { BG })).active(|s|s.opacity(0.75))
+        .on_press(f).child(strong(title,13.,if selected { WHITE } else { NAVY }))
 }
 
 pub fn front(db:Stored<Orders>, session:Stored<Session>, logout:impl Fn()+Copy+'static, manager_home:impl Fn()+Copy+'static)->AnyElement {
-    let basket=signal([0_u8;9]); let search=signal(String::new());
+    let basket=signal(Vec::<CartLine>::new()); let search=signal(String::new());
     let category=signal(None::<Category>); let archive=signal(false);
     let review=signal(false); let payment=signal(Payment::Cash);
     let notice=signal(String::new()); let fault=signal(String::new());
     let compact=move || window().width.0 < 550.;
-    let add=move |i:usize| { basket.update(|b|b[i]=b[i].saturating_add(1).min(99)); notice.set(String::new()); };
+    let edit=signal(None::<(usize,Option<usize>)>);
+    let draft=signal(Options::default());
+    let note=signal(String::new());
+    let add=move |item:usize, options:Options| {
+        let mut accepted=true;
+        basket.update(|b| {
+            if let Some(l)=b.iter_mut().find(|l|l.item==item&&l.options==options) {
+                if l.count==99 { accepted=false; } else { l.count+=1; }
+            } else if b.len()<100 { b.push(CartLine {item,count:1,options}); } else { accepted=false; }
+        });
+        notice.set(if accepted {String::new()}else{"Đã đạt giới hạn số lượng trong giỏ.".into()});
+        accepted
+    };
 
     view().flex_1().p_safe_area().bg(rgb(BG)).text_color(rgb(TEXT))
         .child(view().flex_1().w_full().max_w(px(1060.)).self_center().px(px(12.)).py(px(9.)).gap(px(8.))
@@ -39,7 +57,44 @@ pub fn front(db:Stored<Orders>, session:Stored<Session>, logout:impl Fn()+Copy+'
                     .child(view().w(px(40.)).h(px(40.)).rounded(px(13.)).bg(rgb(GREEN)).items_center().justify_center().child(strong("☕",21.,WHITE)))
                     .child(view().gap(px(2.)).child(strong("Sổ Đơn · Quầy cà phê",17.,TEXT)).child(label(format!("{} · {}",session.get().name(),session.get().role().label()),10.,GREEN))))
                 .child(view().flex_row().gap(px(4.)).child((session.get().role()==Role::Manager).then(||cta("Quản lý",ACTIVE,GREEN,manager_home))).child(button().test_id("logout").on_press(logout).p(px(8.)).rounded(px(10.)).bg(rgb(ACTIVE)).child(strong("Ra",12.,GREEN)))))
-            .child(dynamic(move || if archive.get() {
+            .child(dynamic(move || if let Some((item,existing))=edit.get() {
+                let d=MENU[item];
+                let opts=draft.get();
+                let pct=move |field:&'static str,value:u8|
+                    view().flex_row().gap(px(7.)).child(LEVELS.into_iter().map(move|level|
+                        chip(format!("{field}-{level}"),format!("{level}%"),value==level,move||
+                            draft.update(|o|if field=="sugar"{o.sugar=level}else{o.ice=level}))));
+                view().flex_1().min_h(px(0.)).gap(px(8.))
+                    .child(view().flex_row().justify_between().items_center()
+                        .child(strong(d.name,20.,TEXT)).child(cta("Hủy",WHITE,NAVY,move||{edit.set(None);fault.set(String::new());})))
+                    .child(scroll().flex_1().child(view().gap(px(9.)).p(px(12.)).rounded(px(14.)).bg(rgb(WHITE))
+                        .child(strong("Kích cỡ",14.,TEXT))
+                        .child(view().flex_row().gap(px(7.)).child(SIZES.into_iter().enumerate().map(|(i,(size,price))|
+                            chip(format!("size-{size}"),if price==0{size.to_string()}else{format!("{size} +{}",dong(price))},
+                                opts.size==i,move||draft.update(|o|o.size=i)))))
+                        .child((d.category!=Category::Food).then(||view().gap(px(6.)).child(strong("Đường",14.,TEXT)).child(pct("sugar",opts.sugar))
+                            .child(strong("Đá",14.,TEXT)).child(pct("ice",opts.ice))))
+                        .child(strong("Topping (tùy chọn)",14.,TEXT))
+                        .child(view().flex_row().flex_wrap().gap(px(7.)).child(TOPPINGS.iter().enumerate()
+                            .filter(|(i,_)|Options::allowed(item)&(1<<i)!=0).map(|(i,(name,price))|
+                                chip(format!("topping-{i}"),format!("{name} +{}",dong(*price)),opts.toppings&(1<<i)!=0,
+                                    move||draft.update(|o|o.toppings^=1<<i)))))
+                        .child(strong("Ghi chú của khách",14.,TEXT))
+                        .child(input().test_id("customer-note").value(move||note.get()).on_change(move|s:&str|note.set(s.chars().take(200).collect()))
+                            .placeholder("Ví dụ: Để riêng topping").min_h(px(44.)).rounded(px(10.)).px(px(10.))
+                            .bg(rgb(BG)).text_color(rgb(TEXT)).placeholder_color(rgb(MUTED)))))
+                    .child(when(move||!fault.get().is_empty(),move||label(fault.get(),13.,0xb42a29)))
+                    .child(chip("save-options",format!("{} · {}",if existing.is_some(){"Lưu tùy chọn"}else{"Thêm vào giỏ"},dong(opts.price(item))),
+                        true,move||{
+                            let mut options=draft.get();
+                            options.note=note.get().trim().to_owned();
+                            let saved=if let Some(i)=existing {
+                                basket.update(|b|b[i].options=options); true
+                            } else { add(item,options) };
+                            if saved { edit.set(None);fault.set(String::new()); }
+                            else { fault.set("Đã đạt giới hạn số lượng trong giỏ.".into()); }
+                        })).into_element()
+            } else if archive.get() {
                 scroll().flex_1().child(crate::portal::report(db,session)).into_element()
             } else if review.get() {
                 view().flex_1().gap(px(9.))
@@ -47,14 +102,17 @@ pub fn front(db:Stored<Orders>, session:Stored<Session>, logout:impl Fn()+Copy+'
                         .child(strong("Thanh toán",23.,TEXT))
                         .child(cta("Về thực đơn",WHITE,NAVY,move || {review.set(false);fault.set(String::new());})))
                     .child(scroll().flex_1().child(view().gap(px(8.)).p(px(2.))
-                        .child(basket.get().into_iter().enumerate().filter(|(_,n)|*n>0).map(|(i,n)|{
-                            let d=MENU[i];
-                            view().flex_row().items_center().justify_between().rounded(px(16.)).p(px(10.)).bg(rgb(WHITE)).gap(px(7.))
-                                .child(view().flex_1().min_w(px(0.)).gap(px(3.)).child(strong(d.name,14.,TEXT)).child(label(dong(d.price*i64::from(n)),13.,GREEN)))
+                        .child(basket.get().into_iter().enumerate().map(|(i,l)|{
+                            let editable=l.clone();
+                            view().rounded(px(16.)).p(px(10.)).bg(rgb(WHITE)).gap(px(7.))
+                                .child(label(l.details(),14.,TEXT))
                                 .child(view().flex_row().items_center().gap(px(5.))
-                                    .child(cta("−",BG,NAVY,move || basket.update(|b| b[i]=b[i].saturating_sub(1))))
-                                    .child(strong(n.to_string(),14.,TEXT))
-                                    .child(cta("+",BLUE,WHITE,move || add(i))))
+                                    .child(chip(format!("edit-line-{i}"),"Sửa tùy chọn",false,move||
+                                        {note.set(editable.options.note.clone());draft.set(editable.options.clone());edit.set(Some((editable.item,Some(i))));}))
+                                    .child(cta("−",BG,NAVY,move || basket.update(|b| {
+                                        if b[i].count==1 { b.remove(i); } else { b[i].count-=1; }
+                                    })))
+                                    .child(cta("+",BLUE,WHITE,move ||basket.update(|b|b[i].count=b[i].count.saturating_add(1).min(99)))))
                         }))))
                     .child(view().rounded(px(16.)).p(px(12.)).bg(rgb(WHITE)).gap(px(8.))
                         .child(strong("Phương thức nhận tiền",14.,TEXT))
@@ -65,14 +123,11 @@ pub fn front(db:Stored<Orders>, session:Stored<Session>, logout:impl Fn()+Copy+'
                         .child(label("Chỉ xác nhận sau khi đã nhận tiền. Không kết nối cổng thanh toán.",11.,MUTED)))
                     .child(when(move || !fault.get().is_empty(),move || label(fault.get(),13.,0xb42a29)))
                     .child(view().flex_row().items_center().justify_between().gap(px(8.)).rounded(px(15.)).bg(rgb(NAVY)).p(px(10.))
-                        .child(view().gap(px(3.)).child(label("Tổng thanh toán",11.,0xc5d4eb)).child(strong(dong(details(basket.get()).1),21.,WHITE)))
-                        .child(cta("Xác nhận đã nhận",GREEN,WHITE,move || {
+                        .child(view().gap(px(3.)).child(label("Tổng thanh toán",11.,0xc5d4eb)).child(strong(dong(details(&basket.get()).1),21.,WHITE)))
+                        .child(button().disabled(move||basket.get().is_empty()).min_h(px(44.)).px(px(12.)).rounded(px(11.)).bg(rgb(GREEN)).child(strong("Xác nhận đã nhận",13.,WHITE)).on_press(move || {
                             let selected=basket.get();
-                            let lines=selected.into_iter().enumerate().filter(|(_,n)|*n>0).map(|(i,n)|{
-                                let d=MENU[i]; SaleLine {code:d.code,name:d.name,quantity:i64::from(n),price:d.price}
-                            }).collect::<Vec<_>>();
-                            match db.with(|d|d.checkout_as(&session.get(),&lines,payment.get())) {
-                                Ok(id)=>{basket.set([0;9]);review.set(false);fault.set(String::new());notice.set(format!("Đã lưu đơn #{id:04} · {}",dong(details(selected).1)));},
+                            match db.with(|d|d.checkout_custom_as(&session.get(),&selected,payment.get())) {
+                                Ok(id)=>{basket.set(Vec::new());review.set(false);fault.set(String::new());notice.set(format!("Đã lưu đơn #{id:04} · {}",dong(details(&selected).1)));},
                                 Err(e)=>fault.set(e),
                             }
                         }))).into_element()
@@ -81,7 +136,7 @@ pub fn front(db:Stored<Orders>, session:Stored<Session>, logout:impl Fn()+Copy+'
                     .child(input().test_id("menu-search").value(move ||search.get()).on_change(move |s:&str|search.set(s.to_owned()))
                         .placeholder("Tìm món, mã món…").min_h(px(42.)).px(px(13.)).text_size(px(15.)).rounded(px(12.))
                         .text_color(rgb(TEXT)).placeholder_color(rgb(MUTED)).bg(rgb(WHITE)))
-                    .child(view().flex_row().flex_wrap().gap(px(5.)).child([(None,"Tất cả · 9"),(Some(Category::Coffee),"Cà phê"),(Some(Category::Tea),"Trà trái cây"),(Some(Category::Blend),"Đá xay")].into_iter().map(|(c,t)| {
+                    .child(view().flex_row().flex_wrap().gap(px(5.)).child([(None,"Tất cả · 10"),(Some(Category::Coffee),"Cà phê"),(Some(Category::Tea),"Trà trái cây"),(Some(Category::Blend),"Đá xay"),(Some(Category::Food),"Món ăn")].into_iter().map(|(c,t)| {
                         cta(t,if c==category.get(){GOLD}else{WHITE},NAVY,move ||category.set(c))
                     })))
                     .child(when(move || !notice.get().is_empty(),move ||
@@ -95,31 +150,36 @@ pub fn front(db:Stored<Orders>, session:Stored<Session>, logout:impl Fn()+Copy+'
                         let small=compact();
                         view().grid().grid_cols(3).gap(px(if small {6.}else{11.})).p(px(2.))
                             .child(matches.into_iter().map(|(i,d)|{
-                                let n=selected[i];
+                                let n:u32=selected.iter().filter(|l|l.item==i).map(|l|u32::from(l.count)).sum();
                                 view().min_w(px(0.)).gap(px(5.)).p(px(if small {6.}else{10.})).rounded(px(15.))
                                     .bg(rgb(if n>0{ACTIVE}else{WHITE})).border(px(1.)).border_color(rgb(if n>0{0x33a878}else{0xe1ebf4}))
                                     .shadow_xs()
                                     .child(view().w_full().h(px(if small {76.}else{112.})).items_center().justify_center()
                                         .child(svg(drink_art(d)).w_full().h(px(if small {76.}else{112.})).object_fit(ResizeMode::Contain)))
-                                    .child(strong(d.name,if small{12.}else{15.},TEXT))
+
+                                    .child(button().test_id(format!("options-{}",d.code)).accessibility_label(Some(format!("Tùy chọn {}",d.name).into()))
+                                        .min_h(px(44.)).rounded(px(8.)).bg(rgb(BG)).px(px(4.)).on_press(move || {
+                                            note.set(String::new());draft.set(Options::default());edit.set(Some((i,None)));
+                                        }).child(view().gap(px(2.)).child(strong(d.name,if small{12.}else{15.},TEXT))
+                                            .child(label("Tùy chọn",10.,BLUE))))
                                     .child(view().flex_row().flex_wrap().items_center().justify_between().gap(px(4.))
                                         .child(view().gap(px(2.)).child(strong(dong(d.price),if small{11.}else{14.},GREEN))
                                             .child(when(move || n>0,move ||label(format!("Đã chọn {n}"),10.,GREEN))))
                                         .child(button().test_id(d.code).accessibility_label(Some(format!("Thêm {}",d.name).into()))
                                             .w(px(36.)).h(px(36.)).rounded(px(10.)).items_center().justify_center().bg(rgb(BLUE))
-                                            .active(|s|s.opacity(0.75)).on_press(move||add(i)).child(strong("+",20.,WHITE))))
+                                            .active(|s|s.opacity(0.75)).on_press(move||{add(i,Options::default());}).child(strong("+",20.,WHITE))))
                             })).into_element()
                     })))
                     .child(view().flex_row().items_center().justify_between().gap(px(8.)).rounded(px(16.)).p(px(10.)).bg(rgb(NAVY)).shadow_md()
                         .child(view().gap(px(3.))
-                            .child(text(move ||format!("{} món · Tại quầy",details(basket.get()).0)).text_size(px(11.)).text_color(rgb(0xc5d4eb)))
-                            .child(text(move ||dong(details(basket.get()).1)).text_size(px(21.)).font_weight(FontWeight::BOLD).text_color(rgb(WHITE))))
-                        .child(button().disabled(move || details(basket.get()).0==0).min_h(px(44.)).rounded(px(12.)).px(px(12.))
-                            .bg(move ||rgb(if details(basket.get()).0==0 {0x33526a}else{GREEN})).active(|s|s.opacity(0.8))
+                            .child(text(move ||format!("{} món · Tại quầy",details(&basket.get()).0)).text_size(px(11.)).text_color(rgb(0xc5d4eb)))
+                            .child(text(move ||dong(details(&basket.get()).1)).text_size(px(21.)).font_weight(FontWeight::BOLD).text_color(rgb(WHITE))))
+                        .child(button().disabled(move || details(&basket.get()).0==0).min_h(px(44.)).rounded(px(12.)).px(px(12.))
+                            .bg(move ||rgb(if details(&basket.get()).0==0 {0x33526a}else{GREEN})).active(|s|s.opacity(0.8))
                             .on_press(move || {payment.set(Payment::Cash);review.set(true);})
                             .child(strong("Thanh toán",13.,WHITE)))).into_element()
             }))
             .child(view().flex_row().gap(px(6.)).rounded(px(14.)).bg(rgb(WHITE)).p(px(5.)).shadow_sm()
-                .child(view().flex_1().child(dynamic(move ||cta("Bán hàng",if !archive.get(){GREEN}else{WHITE},if !archive.get(){WHITE}else{NAVY},move ||archive.set(false)))))
-                .child(view().flex_1().child(dynamic(move ||cta("Doanh thu ca",if archive.get(){GREEN}else{WHITE},if archive.get(){WHITE}else{NAVY},move ||archive.set(true))))))).into_element()
+                .child(view().flex_1().child(dynamic(move ||cta("Bán hàng",if !archive.get(){GREEN}else{WHITE},if !archive.get(){WHITE}else{NAVY},move ||{edit.set(None);fault.set(String::new());archive.set(false);}))))
+                .child(view().flex_1().child(dynamic(move ||cta("Doanh thu ca",if archive.get(){GREEN}else{WHITE},if archive.get(){WHITE}else{NAVY},move ||{edit.set(None);fault.set(String::new());archive.set(true);})))))).into_element()
 }

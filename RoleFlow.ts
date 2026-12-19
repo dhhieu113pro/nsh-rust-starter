@@ -17,16 +17,43 @@ export async function roleFlow(app:App, stage:Stage=async()=>{}) {
     expect(app.texts()).toContain(`Đã tạo ${name}`);
   };
   const sale=async(transfer:boolean)=>{
-    if(transfer){await press("CF02");}
-    await press("CF03");
-    expect(app.texts()).toContain(transfer?"74.000 ₫":"35.000 ₫");
+    const has=(part:string)=>expect(app.texts().some(t=>t.includes(part))).toBe(true);
+    if(transfer){
+      await press("CF02");
+      await press("options-CF02");
+      await press("size-L");await press("sugar-30");await press("ice-100");
+      await press("topping-0");
+      await label("customer-note","Để riêng topping");
+      await stage("03b-drink-options");
+      await press("save-options");
+      await app.press("Món ăn");
+      await press("options-FD01");
+      expect(app.texts()).not.toContain("Đường");
+      expect(app.texts()).not.toContain("Đá");
+      await press("topping-3");
+      await label("customer-note","Không thêm hành");
+      await stage("03c-food-options");
+      await press("save-options");
+    } else {await press("CF03");}
+    expect(app.texts()).toContain(transfer?"123.000 ₫":"35.000 ₫");
     await app.press("role:button[Thanh toán]");
+    if(transfer){
+      has("Size M · Đường 50% · Đá 50%");
+      has("Size L · Đường 30% · Đá 100% · Trân châu");
+      has("Ghi chú: Để riêng topping");
+      has("Thêm trứng");
+      await press("edit-line-1");
+      await app.clear("id:customer-note");
+      await label("customer-note","Topping riêng cho khách");
+      await press("save-options");
+      has("Ghi chú: Topping riêng cho khách");
+    }
     if(transfer){await app.press("Chuyển khoản / QR");}
     await stage(transfer?"04-transfer":"06-cash");
     await app.press("Xác nhận đã nhận");
     expect(app.texts().some(l=>l.startsWith("Đã lưu đơn #"))).toBe(true);
     await app.press("Doanh thu ca");
-    expect(app.texts()).toContain(transfer?"Tổng thu: 74.000 ₫":"Tổng thu: 35.000 ₫");
+    expect(app.texts()).toContain(transfer?"Tổng thu: 123.000 ₫":"Tổng thu: 35.000 ₫");
   };
 
   await label("manager-name","Quan Ly");await pin("193527");await press("login-submit");
@@ -51,13 +78,13 @@ export async function roleFlow(app:App, stage:Stage=async()=>{}) {
   await press("logout");
 
   await login("staff",3,"372819");await sale(false);
-  expect(app.texts()).not.toContain("Tổng thu: 109.000 ₫");
-  expect(app.texts()).not.toContain("#0001 · 74.000 ₫");
+  expect(app.texts()).not.toContain("Tổng thu: 158.000 ₫");
+  expect(app.texts()).not.toContain("#0001 · 123.000 ₫");
   await stage("07-staff-b");
   await press("logout");
 
   await login("staff",2,"283624");await app.press("Doanh thu ca");
-  expect(app.texts()).toContain("Tổng thu: 74.000 ₫");
+  expect(app.texts()).toContain("Tổng thu: 123.000 ₫");
   expect(app.texts()).not.toContain("#0002 · 35.000 ₫");
   await press("end-shift");
   expect(app.texts()).toContain("Tổng thu: 0 ₫");
@@ -66,16 +93,18 @@ export async function roleFlow(app:App, stage:Stage=async()=>{}) {
 
   await login("accountant",4,"538271");
   expect(app.texts()).toContain("Kế toán · Minh");
-  expect(app.texts()).toContain("Tổng thu: 109.000 ₫");
+  expect(app.texts()).toContain("Tổng thu: 158.000 ₫");
   expect(app.texts()).toContain("Tiền mặt: 35.000 ₫");
-  expect(app.texts()).toContain("Chuyển khoản: 74.000 ₫");
+  expect(app.texts()).toContain("Chuyển khoản: 123.000 ₫");
   expect(app.texts()).not.toContain("Thanh toán");
   expect(app.texts()).not.toContain("Kết ca");
   expect(app.texts()).not.toContain("Quản lý tài khoản");
+  expect(app.texts().some(t=>t.includes("Ghi chú: Topping riêng cho khách"))).toBe(true);
+  expect(app.texts().some(t=>t.includes("Ghi chú: Không thêm hành"))).toBe(true);
   await stage("08-accountant-readonly");
   await press("logout");
 
   await login("manager",1,"193527");await press("manager-report");
-  expect(app.texts()).toContain("Tổng thu: 109.000 ₫");
+  expect(app.texts()).toContain("Tổng thu: 158.000 ₫");
   await stage("09-manager-reconcile");
 }

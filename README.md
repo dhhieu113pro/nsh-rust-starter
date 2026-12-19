@@ -42,3 +42,9 @@ cargo run --locked --features desktop
 nsh package --target linux
 ```
 Gói Linux `.tar.gz` nằm trong `.nsh/out/`. Kiểm thử cửa sổ GTK trên máy không có màn hình: cài `xvfb` và `xauth`, rồi chạy `nsh test --target linux --headless --filter 1200px`. Test này dùng backend GTK thật trong màn hình ảo.
+
+### Tùy chọn món trên quầy
+
+- Nút **+** thêm nhanh: size M, đường/đá 50% cho đồ uống, không topping.
+- Chạm tên món hoặc **Tùy chọn** để chọn size S/M/L, topping theo nhóm món và ghi chú của khách (tối đa 200 ký tự). Chỉ đồ uống có đường và đá (30%, 50%, 100%). Có thể sửa lựa chọn trong giỏ trước khi thu tiền.
+- Các cấu hình khác nhau của cùng một món được lưu riêng. Giá và ghi chú được lưu theo từng dòng trong SQLite; hóa đơn cũ vẫn đọc được. Size L và topping dùng giá mẫu của menu MVP, không phải bảng giá của cửa hàng.

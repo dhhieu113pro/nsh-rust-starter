@@ -167,7 +167,8 @@ pub fn report(db:Stored<Orders>,session:Stored<Session>)->AnyElement{
                     .child(line(format!("Chuyển khoản: {}",dong(transfer)),13.,NAVY)))
                 .child(rows.into_iter().map(|o|view().rounded(px(12.)).bg(rgb(WHITE)).p(px(10.)).gap(px(4.))
                     .child(strong(format!("#{:04} · {}",o.id,dong(o.total)),15.,NAVY))
-                    .child(line(o.items,13.,NAVY))
+                    .child(o.detail_lines.is_empty().then(||line(o.items,13.,NAVY)))
+                    .child(o.detail_lines.into_iter().map(|item|line(item,13.,NAVY)))
                     .child(line(format!("{} · {}",o.payment.label(),o.staff.as_deref().unwrap_or("Chưa gán nhân viên")),12.,MUTED))))
                 .child((role==Role::Staff).then(||action("end-shift","Kết ca",false,move||{
                     if db.with(|d|d.end_shift(&session.get())).is_ok(){refresh.update(|v|*v+=1);}
