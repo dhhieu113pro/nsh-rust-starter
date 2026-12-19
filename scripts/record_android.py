@@ -30,7 +30,7 @@ def locate(text, until=10):
         out = subprocess.run(["tesseract", "stdin", "stdout", "-l", "vie+eng", "--psm", "11", "tsv"],
                              input=png, capture_output=True, check=True).stdout.decode()
         lines = {}
-        for row in csv.DictReader(io.StringIO(out), delimiter="\t"):
+        for row in csv.DictReader(io.StringIO(out), delimiter="\t", quoting=csv.QUOTE_NONE):
             if row.get("level") != "5" or not row.get("text", "").strip():
                 continue
             key = tuple(row[k] for k in ("page_num", "block_num", "par_num", "line_num"))
