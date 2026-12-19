@@ -44,7 +44,6 @@ jobs:
         run: |
           if [ "$(uname -m)" = arm64 ]; then rustup target add aarch64-apple-ios-sim; else rustup target add x86_64-apple-ios; fi
       - name: Interactive UI smoke test (headless)
-        if: matrix.target != 'android'
         run: nsh test
       - name: Package Android APK
         if: matrix.target == 'android'
@@ -52,10 +51,18 @@ jobs:
       - name: Package Windows or iOS Simulator
         if: matrix.target != 'android'
         run: nsh package --target ${{ matrix.target }}
+      - name: Zip the iOS Simulator app for download
+        if: matrix.target == 'ios-simulator'
+        run: |
+          app=$(find .nsh/out -maxdepth 1 -type d -name '*.app' -print -quit)
+          test -n "$app"
+          ditto -c -k --keepParent "$app" .nsh/out/ios-simulator.zip
       - uses: actions/upload-artifact@v4
         with:
           name: nsh-${{ matrix.target }}
-          path: .nsh/out/
+          path: |
+            .nsh/out/*.zip
+            .nsh/out/*.apk
           include-hidden-files: true
           if-no-files-found: error
           retention-days: 7
