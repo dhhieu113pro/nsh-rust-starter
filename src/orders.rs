@@ -15,7 +15,17 @@ impl Status {
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
-pub struct Order { pub id: i64, pub customer: String, pub item: String, pub quantity: i64, pub unit_price: i64, pub status: Status }
+pub struct Order { pub id: i64, pub customer: String, pub item: String, pub quantity: i64, pub unit_price: i64, pub status: Status, pub payment: Option<Payment> }
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Payment { Cash, Transfer }
+impl Payment {
+    pub fn label(self) -> &'static str { match self { Self::Cash => "Tiền mặt", Self::Transfer => "Chuyển khoản / QR" } }
+    fn key(self) -> &'static str { match self { Self::Cash => "cash", Self::Transfer => "transfer" } }
+}
+
+pub struct SaleLine<'a> { pub code: &'a str, pub name: &'a str, pub quantity: i64, pub price: i64 }
+
 
 #[derive(Default, Clone, PartialEq, Eq)]
 pub struct Draft { pub customer: String, pub item: String, pub quantity: String, pub unit_price: String }
@@ -39,16 +49,30 @@ impl Orders {
               quantity INTEGER NOT NULL CHECK(quantity BETWEEN 1 AND 9999),
               unit_price INTEGER NOT NULL CHECK(unit_price BETWEEN 0 AND 1000000000),
               status INTEGER NOT NULL DEFAULT 0 CHECK(status BETWEEN 0 AND 3)
-            );",
+            );
+            CREATE TABLE IF NOT EXISTS pos_sales (
+              order_id INTEGER PRIMARY KEY REFERENCES orders(id) ON DELETE CASCADE,
+              payment TEXT NOT NULL CHECK(payment IN ('cash','transfer')),
+              placed_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP
+            );
+            CREATE TABLE IF NOT EXISTS pos_items (
+              order_id INTEGER NOT NULL REFERENCES pos_sales(order_id) ON DELETE CASCADE,
+              code TEXT NOT NULL,
+              name TEXT NOT NULL,
+              quantity INTEGER NOT NULL CHECK(quantity BETWEEN 1 AND 99),
+              unit_price INTEGER NOT NULL CHECK(unit_price >= 0),
+              PRIMARY KEY(order_id, code)
+            );
+            PRAGMA foreign_keys=ON;",
         ).map_err(|e| e.to_string())?;
         Ok(Self(conn))
     }
 
     pub fn list(&self) -> Result<Vec<Order>, String> {
-        let mut stmt = self.0.prepare("SELECT id, customer, item, quantity, unit_price, status FROM orders ORDER BY id DESC").map_err(|e| e.to_string())?;
+        let mut stmt = self.0.prepare("SELECT o.id,customer,item,quantity,unit_price,status,p.payment FROM orders o LEFT JOIN pos_sales p ON p.order_id=o.id ORDER BY o.id DESC").map_err(|e| e.to_string())?;
         let rows = stmt.query_map([], |r| {
             let status = match r.get::<_, i64>(5)? { 0 => Status::New, 1 => Status::Preparing, 2 => Status::Delivered, _ => Status::Cancelled };
-            Ok(Order { id: r.get(0)?, customer: r.get(1)?, item: r.get(2)?, quantity: r.get(3)?, unit_price: r.get(4)?, status })
+            Ok(Order { id: r.get(0)?, customer: r.get(1)?, item: r.get(2)?, quantity: r.get(3)?, unit_price: r.get(4)?, status, payment: r.get::<_, Option<String>>(6)?.map(|p| if p=="cash" { Payment::Cash } else { Payment::Transfer }) })
         }).map_err(|e| e.to_string())?;
         rows.collect::<Result<_, _>>().map_err(|e| e.to_string())
     }
@@ -61,13 +85,37 @@ impl Orders {
         let q = draft.quantity.trim().parse::<i64>().ok().filter(|n| (1..=9999).contains(n)).ok_or("Số lượng phải từ 1 đến 9.999.")?;
         let p = draft.unit_price.trim().parse::<i64>().ok().filter(|n| (0..=1_000_000_000).contains(n)).ok_or("Nhập đơn giá bằng số nguyên, từ 0 đến 1 tỷ đồng.")?;
         if let Some(id) = id {
-            let n = self.0.execute("UPDATE orders SET customer=?1,item=?2,quantity=?3,unit_price=?4 WHERE id=?5", params![customer,item,q,p,id]).map_err(|e| e.to_string())?;
+            let n = self.0.execute("UPDATE orders SET customer=?1,item=?2,quantity=?3,unit_price=?4 WHERE id=?5 AND NOT EXISTS (SELECT 1 FROM pos_sales WHERE order_id=?5)", params![customer,item,q,p,id]).map_err(|e| e.to_string())?;
             if n != 1 { return Err("Không tìm thấy đơn.".into()); }
             Ok(id)
         } else {
             self.0.execute("INSERT INTO orders(customer,item,quantity,unit_price) VALUES(?1,?2,?3,?4)", params![customer,item,q,p]).map_err(|e| e.to_string())?;
             Ok(self.0.last_insert_rowid())
         }
+    }
+
+    pub fn checkout(&mut self, lines: &[SaleLine<'_>], payment: Payment) -> Result<i64, String> {
+        if lines.is_empty() { return Err("Giỏ hàng đang trống.".into()); }
+        let mut total = 0_i64;
+        for line in lines {
+            if !(1..=99).contains(&line.quantity) || line.price < 0 {
+                return Err("Số lượng hoặc đơn giá không hợp lệ.".into());
+            }
+            total = total.checked_add(line.price.checked_mul(line.quantity).ok_or("Tổng tiền quá lớn.")?).ok_or("Tổng tiền quá lớn.")?;
+        }
+        if total > 1_000_000_000 { return Err("Tổng tiền quá lớn.".into()); }
+        let summary = lines.iter().map(|l| format!("{} ×{}", l.name, l.quantity)).collect::<Vec<_>>().join(", ");
+        let summary: String = if summary.chars().count() > 199 { summary.chars().take(199).chain(std::iter::once('…')).collect() } else { summary };
+        let tx = self.0.transaction().map_err(|e| e.to_string())?;
+        tx.execute("INSERT INTO orders(customer,item,quantity,unit_price,status) VALUES(?1,?2,1,?3,2)", params!["Khách tại quầy",summary,total]).map_err(|e| e.to_string())?;
+        let id = tx.last_insert_rowid();
+        tx.execute("INSERT INTO pos_sales(order_id,payment) VALUES(?1,?2)", params![id,payment.key()]).map_err(|e| e.to_string())?;
+        {
+            let mut insert = tx.prepare("INSERT INTO pos_items(order_id,code,name,quantity,unit_price) VALUES(?1,?2,?3,?4,?5)").map_err(|e| e.to_string())?;
+            for line in lines { insert.execute(params![id,line.code,line.name,line.quantity,line.price]).map_err(|e| e.to_string())?; }
+        }
+        tx.commit().map_err(|e| e.to_string())?;
+        Ok(id)
     }
 
     pub fn save_with_status(&mut self, id: Option<i64>, draft: &Draft, status: Status) -> Result<i64, String> {
@@ -129,6 +177,32 @@ mod tests {
         assert_eq!(all[0].status, Status::Delivered);
         assert_eq!(dong(all[0].quantity * all[0].unit_price), "105.000 ₫");
     }
+    #[test]
+    fn checkout_persists_lines_payment_and_total_as_one_sale() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("orders.sqlite3");
+        let mut db = Orders::open(Some(&path)).unwrap();
+        let a = SaleLine{code:"A",name:"Cà phê",quantity:2,price:29000};
+        let b = SaleLine{code:"B",name:"Bạc xỉu",quantity:1,price:39000};
+        let id = db.checkout(&[a,b],Payment::Transfer).unwrap();
+        drop(db);
+        let db = Orders::open(Some(&path)).unwrap();
+        let orders = db.list().unwrap();
+        assert_eq!(orders[0].unit_price,97000);
+        assert_eq!(orders[0].payment,Some(Payment::Transfer));
+        let count: i64 = db.0.query_row("SELECT count(*) FROM pos_items WHERE order_id=?1",[id],|r|r.get(0)).unwrap();
+        assert_eq!(count,2);
+        assert!(db.save(Some(id),&fixture()).is_err());
+    }
+    #[test]
+    fn repeated_item_code_rolls_back_the_sale() {
+        let mut db = Orders::open(None).unwrap();
+        let a = SaleLine{code:"A",name:"Cà phê",quantity:2,price:29000};
+        let duplicate = SaleLine{code:"A",name:"Cà phê",quantity:1,price:29000};
+        assert!(db.checkout(&[a,duplicate],Payment::Cash).is_err());
+        assert!(db.list().unwrap().is_empty());
+    }
+
     #[test]
     fn rejects_invalid_quantities_and_missing_orders() {
         let db = Orders::open(None).unwrap();

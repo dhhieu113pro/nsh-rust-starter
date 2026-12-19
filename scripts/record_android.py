@@ -2,8 +2,8 @@
 """Install-free Android smoke of the already installed packaged app, with video."""
 import csv
 import io
+from PIL import Image
 import pathlib
-import re
 import subprocess
 import time
 import unicodedata
@@ -22,7 +22,7 @@ def normalize(text):
                 if not unicodedata.combining(c)).split()
     )
 
-def locate(text, until=9):
+def locate(text, until=10):
     wanted = normalize(text)
     end = time.monotonic() + until
     while True:
@@ -37,7 +37,7 @@ def locate(text, until=9):
             lines.setdefault(key, []).append(row)
         for words in lines.values():
             got = normalize(" ".join(w["text"] for w in words))
-            if wanted != got and wanted not in got:
+            if wanted != got and wanted not in got and not (wanted.replace('.', '').isdigit() and wanted.replace('.', '') in ''.join(c for c in got if c.isdigit())):
                 continue
             left, top = min(int(w["left"]) for w in words), min(int(w["top"]) for w in words)
             right = max(int(w["left"]) + int(w["width"]) for w in words)
@@ -53,22 +53,31 @@ def tap(text):
     adb("shell", "input", "tap", str(x), str(y))
     time.sleep(.35)
 
-def entry(label, text, replace=False):
-    # The label is above its input. Read the screen size so the offset is proportional.
-    x, y = locate(label)
-    size = adb("shell", "wm", "size", capture=True).decode()
-    width = int(re.findall(r"(\d+)x(\d+)", size)[-1][0])
-    adb("shell", "input", "tap", str(x), str(y + max(20, int(width * .045))))
-    time.sleep(.50)
-    if replace:
-        adb("shell", "input", "keyevent", "KEYCODE_MOVE_END", *["KEYCODE_DEL"] * 8)
-    adb("shell", "input", "text", text.replace(" ", "%s"))
-    adb("shell", "input", "keyevent", "4")
-    time.sleep(.38)
+def plus_for(title):
+    # Locate each product label, then the saturated blue + button to its right.
+    x, y = locate(title)
+    im = Image.open(io.BytesIO(adb("exec-out", "screencap", "-p", capture=True))).convert("RGB")
+    width, height = im.size
+    best = []
+    for yy in range(y, min(height, y + width // 7), 4):
+        for xx in range(max(0, x - width // 23), min(width, x + width // 4), 4):
+            r, g, b = im.getpixel((xx, yy))
+            if abs(r-36)<12 and abs(g-107)<12 and abs(b-223)<12:
+                best.append((xx, yy))
+    if not best:
+        (OUT / "last-screen.png").write_bytes(adb("exec-out", "screencap", "-p", capture=True))
+        raise AssertionError(f"Cannot find add button beside {title!r}")
+    # A nearby card can be in the scan; prefer the first blue cluster to the right.
+    left = min(p[0] for p in best)
+    points = [(xx, yy) for xx, yy in best if xx < left + width // 11]
+    xx = sum(p[0] for p in points)//len(points)
+    yy = sum(p[1] for p in points)//len(points)
+    adb("shell", "input", "tap", str(xx), str(yy))
+    time.sleep(.45)
 
 def launch():
     adb("shell", "monkey", "-p", PKG, "-c", "android.intent.category.LAUNCHER", "1")
-    locate("Đơn hàng", until=20)
+    locate("Sổ Đơn", until=22)
 
 adb("shell", "wm", "size", "1080x1920")
 adb("shell", "wm", "density", "440")
@@ -81,28 +90,23 @@ subprocess.run(["adb", "shell", "rm", "-f", REMOTE], check=True)
 rec = subprocess.Popen(["adb", "shell", "screenrecord", "--time-limit", "120",
                         "--size", "1080x1920", "--bit-rate", "4000000", REMOTE])
 try:
-    locate("Không có đơn hàng.")
+    locate("Cà phê sữa đá")
     time.sleep(.8)
-    tap("Tạo đơn")
-    entry("Tên khách hàng", "Khach Demo")
-    entry("Mặt hàng", "Tra dao")
-    entry("Số lượng", "2", replace=True)
-    entry("Đơn giá", "35000")
-    tap("Lưu đơn")
-    locate("70.000")
-    time.sleep(.8)
-    tap("Sửa đơn")
-    entry("Số lượng", "3", replace=True)
-    tap("Đã giao")
-    tap("Lưu đơn")
-    locate("105.000")
-    time.sleep(.8)
+    plus_for("Bạc xỉu dừa")
+    plus_for("Cà phê muối")
+    locate("74.000")
+    tap("Thanh toán")
+    locate("Phương thức nhận tiền")
+    tap("Chuyển khoản")
+    tap("Xác nhận đã nhận")
+    locate("Đã lưu đơn")
     adb("shell", "am", "force-stop", PKG)
     launch()
-    locate("105.000")
-    locate("Trạng thái: Đã giao")
+    tap("Đơn hàng")
+    locate("74.000")
+    locate("Chuyển khoản")
     (OUT / "reopened.png").write_bytes(adb("exec-out", "screencap", "-p", capture=True))
-    print("PASS: installed Android APK; created, edited, delivered and reopened SQLite order")
+    print("PASS: installed Android APK; selected two drinks, confirmed transfer, reopened SQLite history")
     time.sleep(1.4)
 finally:
     subprocess.run(["adb", "shell", "pkill", "-INT", "screenrecord"], check=False)

@@ -1,4 +1,6 @@
 mod orders;
+mod menu;
+mod pos;
 
 use nsh_base::{button, input, theme};
 use nsh_core::{element::desktop::window as app_window, prelude::*};
@@ -41,7 +43,7 @@ fn load(db: Stored<Orders>, rows: Signal<Vec<Order>>, error: Signal<String>) {
 #[component]
 pub fn App() -> impl IntoElement {
     app_window().id("main").content(|| match open_local() {
-        Ok(db) => workspace(stored(db)),
+        Ok(db) => pos::front(stored(db)),
         Err(e) => view().p_safe_area().p(px(18.)).child(text(format!("Không mở được SQLite: {e}"))).into_element(),
     })
 }
@@ -86,13 +88,14 @@ fn workspace(db: Stored<Orders>) -> AnyElement {
                             let orders = rows.get().into_iter().filter(|o| filter.get().is_none_or(|s| s == o.status)).collect::<Vec<_>>();
                             if orders.is_empty() { return view().py(px(20.)).child(text("Không có đơn hàng.")).into_element(); }
                             view().gap(px(8.)).child(orders.into_iter().map(|o| {
-                                let summary = format!("{} × {}  ·  {}", o.item, o.quantity, dong(o.unit_price * o.quantity));
+                                let summary = if o.payment.is_some() { format!("{}  ·  {}", o.item, dong(o.unit_price)) } else { format!("{} × {}  ·  {}", o.item, o.quantity, dong(o.unit_price * o.quantity)) };
                                 let number = format!("#{:04}  {}", o.id, o.customer);
                                 view().rounded(px(12.)).p(px(14.)).gap(px(6.)).bg(move || theme().muted)
                                     .child(text(number).text_size(px(18.)))
                                     .child(text(summary))
                                     .child(text(format!("Trạng thái: {}", o.status.label())))
-                                    .child(action("Sửa đơn", true, move || open_form(Some(o.clone()))))
+                                    .child(o.payment.map(|p| text(p.label())))
+                                    .child((o.payment.is_none()).then(|| action("Sửa đơn", true, move || open_form(Some(o.clone())))))
                             })).into_element()
                         })).into_element(),
                     Screen::Edit(id) => view().gap(px(12.))
