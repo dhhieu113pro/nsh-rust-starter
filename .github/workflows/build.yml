@@ -62,13 +62,13 @@ jobs:
         run: |
           if [ "$(uname -m)" = arm64 ]; then rustup target add aarch64-apple-ios-sim; else rustup target add x86_64-apple-ios; fi
       - name: Interactive UI smoke test (headless)
-        run: nsh test
+        run: nsh test App.test.tsx
       - name: Native GTK window test
         if: matrix.target == 'linux'
         env:
           GDK_BACKEND: x11
           GSK_RENDERER: cairo
-        run: nsh test --target linux --headless --filter 1200px
+        run: nsh test App.test.tsx --target linux --headless --filter 1200px
       - name: Package Android APK
         if: matrix.target == 'android'
         run: nsh package --target android --abi arm64-v8a,x86_64
@@ -90,30 +90,4 @@ jobs:
             .nsh/out/*.tar.gz
           include-hidden-files: true
           if-no-files-found: error
-          retention-days: 7
-
-      - name: Prepare Android emulator and screen assertions
-        if: matrix.target == 'android'
-        run: |
-          sudo apt-get update
-          sudo apt-get install -y tesseract-ocr tesseract-ocr-vie python3-pil
-          echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' | sudo tee /etc/udev/rules.d/99-kvm4all.rules
-          sudo udevadm control --reload-rules
-          sudo udevadm trigger --name-match=kvm
-      - name: Test and record the installed Android app
-        if: matrix.target == 'android'
-        uses: ReactiveCircus/android-emulator-runner@a421e43855164a8197daf9d8d40fe71c6996bb0d
-        with:
-          api-level: 35
-          arch: x86_64
-          target: google_apis
-          profile: pixel_2
-          disable-animations: true
-          script: adb install "$(find .nsh/out -maxdepth 1 -type f -name '*.apk' -print -quit)" && /usr/bin/python3 scripts/record_android.py
-      - uses: actions/upload-artifact@v4
-        if: always() && matrix.target == 'android'
-        with:
-          name: so-don-android-recording
-          path: test-recordings/
-          if-no-files-found: ignore
           retention-days: 7

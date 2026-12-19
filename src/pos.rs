@@ -2,6 +2,7 @@ use nsh_base::{button,input};
 use nsh_core::prelude::*;
 use crate::menu::{drink_art,folded,Category,MENU};
 use crate::orders::{dong,Orders,Payment,SaleLine};
+use crate::auth::{Role,Session};
 
 const BG:u32=0xeaf3fa; const WHITE:u32=0xffffff; const NAVY:u32=0x13253c;
 const TEXT:u32=0x112337; const MUTED:u32=0x52677d; const BLUE:u32=0x246bdf;
@@ -23,7 +24,7 @@ fn details(cart:[u8;9])->(u32,i64) {
     MENU.iter().zip(cart).fold((0,0),|(count,total),(drink,quantity)|(count+u32::from(quantity), total+drink.price*i64::from(quantity)))
 }
 
-pub fn front(db:Stored<Orders>)->AnyElement {
+pub fn front(db:Stored<Orders>, session:Stored<Session>, logout:impl Fn()+Copy+'static, manager_home:impl Fn()+Copy+'static)->AnyElement {
     let basket=signal([0_u8;9]); let search=signal(String::new());
     let category=signal(None::<Category>); let archive=signal(false);
     let review=signal(false); let payment=signal(Payment::Cash);
@@ -36,10 +37,10 @@ pub fn front(db:Stored<Orders>)->AnyElement {
             .child(view().flex_row().items_center().justify_between().rounded(px(18.)).p(px(11.)).bg(rgb(WHITE)).shadow_sm()
                 .child(view().flex_row().gap(px(10.)).items_center().min_w(px(0.))
                     .child(view().w(px(40.)).h(px(40.)).rounded(px(13.)).bg(rgb(GREEN)).items_center().justify_center().child(strong("☕",21.,WHITE)))
-                    .child(view().gap(px(2.)).child(strong("Sổ Đơn · Quầy cà phê",17.,TEXT)).child(label("BÁN HÀNG  /  SQLITE LOCAL",10.,GREEN))))
-                .child(view().rounded(px(12.)).bg(rgb(ACTIVE)).px(px(9.)).py(px(6.)).child(strong("Offline",11.,GREEN))))
+                    .child(view().gap(px(2.)).child(strong("Sổ Đơn · Quầy cà phê",17.,TEXT)).child(label(format!("{} · {}",session.get().name(),session.get().role().label()),10.,GREEN))))
+                .child(view().flex_row().gap(px(4.)).child((session.get().role()==Role::Manager).then(||cta("Quản lý",ACTIVE,GREEN,manager_home))).child(button().test_id("logout").on_press(logout).p(px(8.)).rounded(px(10.)).bg(rgb(ACTIVE)).child(strong("Ra",12.,GREEN)))))
             .child(dynamic(move || if archive.get() {
-                crate::workspace(db).into_element()
+                scroll().flex_1().child(crate::portal::report(db,session)).into_element()
             } else if review.get() {
                 view().flex_1().gap(px(9.))
                     .child(view().flex_row().justify_between().items_center()
@@ -70,7 +71,7 @@ pub fn front(db:Stored<Orders>)->AnyElement {
                             let lines=selected.into_iter().enumerate().filter(|(_,n)|*n>0).map(|(i,n)|{
                                 let d=MENU[i]; SaleLine {code:d.code,name:d.name,quantity:i64::from(n),price:d.price}
                             }).collect::<Vec<_>>();
-                            match db.with(|d|d.checkout(&lines,payment.get())) {
+                            match db.with(|d|d.checkout_as(&session.get(),&lines,payment.get())) {
                                 Ok(id)=>{basket.set([0;9]);review.set(false);fault.set(String::new());notice.set(format!("Đã lưu đơn #{id:04} · {}",dong(details(selected).1)));},
                                 Err(e)=>fault.set(e),
                             }
@@ -120,5 +121,5 @@ pub fn front(db:Stored<Orders>)->AnyElement {
             }))
             .child(view().flex_row().gap(px(6.)).rounded(px(14.)).bg(rgb(WHITE)).p(px(5.)).shadow_sm()
                 .child(view().flex_1().child(dynamic(move ||cta("Bán hàng",if !archive.get(){GREEN}else{WHITE},if !archive.get(){WHITE}else{NAVY},move ||archive.set(false)))))
-                .child(view().flex_1().child(dynamic(move ||cta("Đơn hàng",if archive.get(){GREEN}else{WHITE},if archive.get(){WHITE}else{NAVY},move ||archive.set(true))))))).into_element()
+                .child(view().flex_1().child(dynamic(move ||cta("Doanh thu ca",if archive.get(){GREEN}else{WHITE},if archive.get(){WHITE}else{NAVY},move ||archive.set(true))))))).into_element()
 }

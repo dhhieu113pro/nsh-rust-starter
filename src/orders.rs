@@ -1,3 +1,4 @@
+use crate::auth::{self,Account,Role,Session};
 use std::path::Path;
 use rusqlite::{params, Connection, OptionalExtension};
 
@@ -36,6 +37,9 @@ impl From<&Order> for Draft {
     }
 }
 
+#[derive(Clone,Debug,PartialEq,Eq)]
+pub struct Receipt { pub id:i64,pub items:String,pub total:i64,pub payment:Payment,pub staff:Option<String> }
+
 pub struct Orders(Connection);
 
 impl Orders {
@@ -65,6 +69,7 @@ impl Orders {
             );
             PRAGMA foreign_keys=ON;",
         ).map_err(|e| e.to_string())?;
+        auth::schema(&conn)?;
         Ok(Self(conn))
     }
 
@@ -94,7 +99,38 @@ impl Orders {
         }
     }
 
-    pub fn checkout(&mut self, lines: &[SaleLine<'_>], payment: Payment) -> Result<i64, String> {
+    pub fn accounts(&self)->Result<Vec<Account>,String>{auth::accounts(&self.0)}
+    pub fn initialize(&mut self,name:&str,pin:&str)->Result<Session,String>{auth::initialize(&mut self.0,name,pin)}
+    pub fn create_account(&self,s:&Session,name:&str,role:Role,pin:&str)->Result<Account,String>{auth::create(&self.0,s,name,role,pin)}
+    pub fn login(&self,id:i64,role:Role,pin:&str)->Result<Session,String>{auth::login(&self.0,id,role,pin)}
+    pub fn end_shift(&self,s:&Session)->Result<(),String>{auth::end_shift(&self.0,s)}
+
+    pub fn receipts(&self,s:&Session)->Result<Vec<Receipt>,String>{
+        auth::check(&self.0,s,&Role::ALL)?;
+        let mut q=self.0.prepare("SELECT o.id,o.item,o.unit_price,p.payment,u.name
+            FROM pos_sales p JOIN orders o ON o.id=p.order_id
+            LEFT JOIN sale_attribution a ON a.order_id=p.order_id
+            LEFT JOIN local_accounts u ON u.id=a.account_id
+            LEFT JOIN shifts sh ON sh.id=a.shift_id
+            WHERE (?1 != 'staff' OR (a.account_id=?2 AND sh.ended_at IS NULL))
+            ORDER BY o.id DESC").map_err(|e|e.to_string())?;
+        let rows=q.query_map(params![s.role().key(),s.id()],|r|Ok(Receipt{
+            id:r.get(0)?,items:r.get(1)?,total:r.get(2)?,
+            payment:if r.get::<_,String>(3)?=="cash"{Payment::Cash}else{Payment::Transfer},
+            staff:r.get(4)?
+        })).map_err(|e|e.to_string())?;
+        rows.collect::<Result<_,_>>().map_err(|e|e.to_string())
+    }
+
+    pub fn checkout_as(&mut self,s:&Session,lines:&[SaleLine<'_>],payment:Payment)->Result<i64,String>{
+        auth::check(&self.0,s,&[Role::Manager,Role::Staff])?;
+        self.checkout_impl(lines,payment,Some(s))
+    }
+    #[cfg(test)]
+    fn checkout(&mut self,lines:&[SaleLine<'_>],payment:Payment)->Result<i64,String>{
+        self.checkout_impl(lines,payment,None)
+    }
+    fn checkout_impl(&mut self, lines: &[SaleLine<'_>], payment: Payment, session:Option<&Session>) -> Result<i64, String> {
         if lines.is_empty() { return Err("Giỏ hàng đang trống.".into()); }
         let mut total = 0_i64;
         for line in lines {
@@ -113,6 +149,10 @@ impl Orders {
         {
             let mut insert = tx.prepare("INSERT INTO pos_items(order_id,code,name,quantity,unit_price) VALUES(?1,?2,?3,?4,?5)").map_err(|e| e.to_string())?;
             for line in lines { insert.execute(params![id,line.code,line.name,line.quantity,line.price]).map_err(|e| e.to_string())?; }
+        }
+        if let Some(s)=session {
+            let shift=auth::start_shift(&tx,s)?;
+            tx.execute("INSERT INTO sale_attribution(order_id,account_id,shift_id) VALUES(?1,?2,?3)",params![id,s.id(),shift]).map_err(|e|e.to_string())?;
         }
         tx.commit().map_err(|e| e.to_string())?;
         Ok(id)
@@ -201,6 +241,44 @@ mod tests {
         let duplicate = SaleLine{code:"A",name:"Cà phê",quantity:1,price:29000};
         assert!(db.checkout(&[a,duplicate],Payment::Cash).is_err());
         assert!(db.list().unwrap().is_empty());
+    }
+
+    #[test]
+    fn role_scope_and_totals_survive_reopen() {
+        let dir=tempfile::tempdir().unwrap(); let path=dir.path().join("roles.sqlite");
+        let mut db=Orders::open(Some(&path)).unwrap();
+        let manager=db.initialize("Quan Ly","193527").unwrap();
+        assert!(db.initialize("Other","193528").is_err());
+        let a=db.create_account(&manager,"Lan",Role::Staff,"283624").unwrap();
+        let b=db.create_account(&manager,"Bao",Role::Staff,"372819").unwrap();
+        let k=db.create_account(&manager,"Minh",Role::Accountant,"538271").unwrap();
+        assert!(db.login(a.id,Role::Accountant,"283624").is_err());
+        assert!(db.login(a.id,Role::Staff,"000000").is_err());
+        let sa=db.login(a.id,a.role,"283624").unwrap(); let sb=db.login(b.id,b.role,"372819").unwrap();
+        let sk=db.login(k.id,k.role,"538271").unwrap();
+        let sale=|price|SaleLine{code:"CF03",name:"Tra",quantity:1,price};
+        assert_eq!(db.checkout_as(&sk,&[sale(1)],Payment::Cash).unwrap_err(),auth::DENIED);
+        assert_eq!(db.create_account(&sa,"Fake",Role::Accountant,"538272").unwrap_err(),auth::DENIED);
+        db.checkout_as(&sa,&[sale(74000)],Payment::Transfer).unwrap();
+        db.checkout_as(&sb,&[sale(35000)],Payment::Cash).unwrap();
+        let unpaid=db.save(None,&fixture()).unwrap(); db.set_status(unpaid,Status::Delivered).unwrap();
+        drop(db);
+        let db=Orders::open(Some(&path)).unwrap();
+        let sa=db.login(a.id,a.role,"283624").unwrap();
+        let sk=db.login(k.id,k.role,"538271").unwrap();
+        assert_eq!(db.receipts(&sa).unwrap().iter().map(|r|r.total).sum::<i64>(),74000);
+        assert_eq!(db.receipts(&sk).unwrap().iter().map(|r|r.total).sum::<i64>(),109000);
+        assert!(db.end_shift(&sk).is_err()); db.end_shift(&sa).unwrap();
+        assert!(db.receipts(&sa).unwrap().is_empty());
+        assert_eq!(db.receipts(&sk).unwrap().len(),2);
+    }
+    #[test]
+    fn locks_repeated_wrong_pins_and_does_not_store_plaintext() {
+        let mut db=Orders::open(None).unwrap();let m=db.initialize("Manager","193527").unwrap();
+        for _ in 0..5 {assert!(db.login(m.id(),Role::Manager,"000000").is_err());}
+        assert!(db.login(m.id(),Role::Manager,"193527").unwrap_err().contains("60 giây"));
+        let stored:String=db.0.query_row("SELECT pin_hash FROM local_accounts WHERE id=?1",[m.id()],|r|r.get(0)).unwrap();
+        assert!(stored.starts_with("$argon2id$"));assert_ne!(stored,"193527");
     }
 
     #[test]

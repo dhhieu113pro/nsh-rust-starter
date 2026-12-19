@@ -4,10 +4,18 @@
 
 - Quầy bán hàng: lưới 9 món mẫu, tìm bằng tên/mã kể cả không dấu, lọc nhóm, giỏ nhiều món.
 - Xác nhận đã nhận tiền mặt hoặc chuyển khoản; lưu giao dịch và giá từng món trong một transaction SQLite. Không kết nối ngân hàng hay tự xác minh QR.
-- Giữ form tạo/sửa đơn thủ công trong tab Đơn hàng; hóa đơn quầy đã thanh toán không sửa bằng form cũ.
+- Hóa đơn quầy đã thanh toán chỉ đọc lại; bản phân quyền không mở form sửa đơn cũ.
 - Tự tính thành tiền bằng số nguyên VND.
 - Đổi trạng thái, lọc đơn theo trạng thái và mở lại dữ liệu đã lưu.
-- Chưa có tài khoản, phân quyền thật, đồng bộ, xuất báo cáo hay kết nối Google Sheets. Không dùng dữ liệu khách thật để thử bản demo.
+- Chưa có đồng bộ, xuất báo cáo hay kết nối Google Sheets. Không dùng dữ liệu khách thật để thử bản demo.
+
+## Phân quyền SQLite (bản thử 0.4)
+
+- Lần đầu thiết lập một Quản lý bằng PIN sáu số, không có PIN mặc định. Quản lý tạo tài khoản Nhân viên/Kế toán. PIN chỉ lưu dưới dạng mã băm Argon2id; lỗi liên tiếp bị tạm khóa.
+- Nhân viên bán hàng và chỉ thấy các khoản đã thu thuộc ca đang mở của mình; có thể kết ca. Quản lý xem tất cả hóa đơn đã thu và mở quầy. Kế toán xem tổng đối soát, tiền mặt/chuyển khoản; không bán hàng, quản lý tài khoản hay kết ca.
+- Đơn cũ không gán nhân viên vẫn nằm trong tổng đã thu của quản lý/kế toán, không tự gán vào ca. Đơn thủ công không có thanh toán không tính doanh thu.
+- Đây là quyền trong ứng dụng local, không bảo vệ cơ sở dữ liệu khỏi người có quyền sửa trực tiếp file trên thiết bị. Chưa có đồng bộ, Google Sheets hoặc sao lưu Supabase.
+- `nsh test App.test.tsx` chạy logic và UI không cửa sổ. Nhánh kiểm thử Android có workflow riêng, qua Android emulator và ghi clip host native; không phải thử trên điện thoại thật hay APK phát hành.
 
 ## Chạy thử
 
@@ -15,7 +23,7 @@ Cài Rust và [NSH CLI 0.10.1](https://nsh.dev/docs/installation/), sau đó ch�
 
 ```sh
 cargo test --locked --lib
-nsh test
+nsh test App.test.tsx
 nsh package --target linux --run
 nsh package --target windows --run
 nsh package --target android --run
