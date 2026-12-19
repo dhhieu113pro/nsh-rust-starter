@@ -23,7 +23,16 @@ impl Slip {
 
     pub fn receipt(receipt: &Receipt) -> Self {
         let lines = if receipt.detail_lines.is_empty() { vec![receipt.items.clone()] } else { receipt.detail_lines.clone() };
-        Self::build(Some(receipt.id), receipt.staff.as_deref().unwrap_or("Chưa gán nhân viên"), &lines, receipt.total, Some(receipt.payment.label()), &receipt.shop, &receipt.time)
+        let mut slip=Self::build(Some(receipt.id), receipt.staff.as_deref().unwrap_or("Chưa gán nhân viên"), &lines, receipt.total, Some(receipt.payment.label()), &receipt.shop, &receipt.time);
+        if let Some((received,change))=receipt.cash {
+            slip.lines.extend(wrap(&format!("Khách đưa: {}",dong(received))));
+            slip.lines.extend(wrap(&format!("Tiền thối: {}",dong(change))));
+        }
+        if let Some(refund)=&receipt.refund {
+            slip.lines.insert(2,"ĐÃ HOÀN TIỀN".into());
+            slip.lines.extend(wrap(&format!("Đã hoàn: {} · {}",dong(receipt.total),refund.time)));
+        }
+        slip
     }
 
     fn build(id: Option<i64>, staff: &str, entries: &[String], total: i64, payment: Option<&str>, shop:&Shop, time:&str) -> Self {

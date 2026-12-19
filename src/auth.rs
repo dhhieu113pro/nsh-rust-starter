@@ -91,6 +91,7 @@ pub fn start_shift(db:&Connection,session:&Session)->Result<i64,String>{
     db.execute("INSERT INTO shifts(account_id) VALUES(?1) ON CONFLICT(account_id) WHERE ended_at IS NULL DO NOTHING",[session.id()]).map_err(|e|e.to_string())?;
     db.query_row("SELECT id FROM shifts WHERE account_id=?1 AND ended_at IS NULL",[session.id()],|r|r.get(0)).map_err(|e|e.to_string())
 }
+#[cfg(test)]
 pub fn end_shift(db:&Connection,session:&Session)->Result<(),String>{
     check(db,session,&[Role::Staff,Role::Manager])?;
     db.execute("UPDATE shifts SET ended_at=CURRENT_TIMESTAMP WHERE account_id=?1 AND ended_at IS NULL",[session.id()]).map(|_|()).map_err(|e|e.to_string())

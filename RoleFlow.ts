@@ -125,6 +125,7 @@ export async function roleFlow(app:App, stage:Stage=async()=>{}) {
   expect(app.texts()).toContain("Tổng thu: 123.000 ₫");
   expect(app.texts()).not.toContain("#0002 · 35.000 ₫");
   await press("end-shift");
+  await label("cash-counted","0");await press("confirm-end-shift");
   expect(app.texts()).toContain("Tổng thu: 0 ₫");
   await stage("07b-closed-shift");
   await press("logout");

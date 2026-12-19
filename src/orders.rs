@@ -46,9 +46,11 @@ impl Default for Shop {
 }
 
 #[derive(Clone,Debug,PartialEq,Eq)]
-pub struct Receipt { pub id:i64,pub items:String,pub total:i64,pub payment:Payment,pub staff:Option<String>, pub detail_lines:Vec<String>, pub shop:Shop, pub time:String }
+pub struct Refund { pub reason:String,pub actor:String,pub time:String }
+#[derive(Clone,Debug,PartialEq,Eq)]
+pub struct Receipt { pub refund:Option<Refund>, pub cash:Option<(i64,i64)>, pub id:i64,pub items:String,pub total:i64,pub payment:Payment,pub staff:Option<String>, pub detail_lines:Vec<String>, pub shop:Shop, pub time:String }
 
-pub struct Orders(Connection);
+pub struct Orders(pub(crate) Connection);
 
 impl Orders {
     pub fn open(path: Option<&Path>) -> Result<Self, String> {
@@ -109,6 +111,7 @@ impl Orders {
         ).map_err(|e| e.to_string())?;
         auth::schema(&conn)?;
         catalog::schema(&mut conn)?;
+        crate::operations::schema(&conn)?;
         Ok(Self(conn))
     }
 
@@ -161,6 +164,7 @@ impl Orders {
     pub fn initialize(&mut self,name:&str,pin:&str)->Result<Session,String>{auth::initialize(&mut self.0,name,pin)}
     pub fn create_account(&self,s:&Session,name:&str,role:Role,pin:&str)->Result<Account,String>{auth::create(&self.0,s,name,role,pin)}
     pub fn login(&self,id:i64,role:Role,pin:&str)->Result<Session,String>{auth::login(&self.0,id,role,pin)}
+    #[cfg(test)]
     pub fn end_shift(&self,s:&Session)->Result<(),String>{auth::end_shift(&self.0,s)}
 
     fn read_shop(db:&Connection)->Result<Shop,String>{
@@ -223,8 +227,10 @@ impl Orders {
         auth::check(&self.0,s,&Role::ALL)?;
         let current=Self::read_shop(&self.0)?;
         let mut q=self.0.prepare("SELECT o.id,o.item,o.unit_price,p.payment,COALESCE(h.cashier,u.name),
-            h.shop_name,h.phone,strftime('%d/%m/%Y %H:%M:%S',p.placed_at,'+7 hours')
+            h.shop_name,h.phone,strftime('%d/%m/%Y %H:%M:%S',p.placed_at,'+7 hours'), rf.reason,rf.actor_name,strftime('%d/%m/%Y %H:%M',rf.recorded_at,'+7 hours'), c.tendered,c.change_due
             FROM pos_sales p JOIN orders o ON o.id=p.order_id
+            LEFT JOIN pos_refunds rf ON rf.order_id=p.order_id
+            LEFT JOIN pos_cash_received c ON c.order_id=p.order_id
             LEFT JOIN pos_bill_header h ON h.order_id=p.order_id
             LEFT JOIN sale_attribution a ON a.order_id=p.order_id
             LEFT JOIN local_accounts u ON u.id=a.account_id
@@ -235,6 +241,8 @@ impl Orders {
             id:r.get(0)?,items:r.get(1)?,total:r.get(2)?,
             payment:if r.get::<_,String>(3)?=="cash"{Payment::Cash}else{Payment::Transfer},
             staff:r.get(4)?,detail_lines:Vec::new(),
+            refund:match r.get::<_,Option<String>>(8)?{Some(reason)=>Some(Refund{reason,actor:r.get(9)?,time:r.get(10)?}),None=>None},
+            cash:match r.get::<_,Option<i64>>(11)?{Some(tendered)=>Some((tendered,r.get(12)?)),None=>None},
             shop:Shop{name:r.get::<_,Option<String>>(5)?.unwrap_or_else(||current.name.clone()),
                 phone:r.get::<_,Option<String>>(6)?.unwrap_or_else(||current.phone.clone())},
             time:r.get::<_,Option<String>>(7)?.unwrap_or_else(||"Không rõ".into())
@@ -251,7 +259,11 @@ impl Orders {
         Ok(result)
     }
 
+    #[cfg(test)]
     pub fn checkout_custom_as(&mut self,s:&Session,cart:&[CartLine],payment:Payment)->Result<i64,String>{
+        self.checkout_tendered(s,cart,payment,None)
+    }
+    pub fn checkout_tendered(&mut self,s:&Session,cart:&[CartLine],payment:Payment,tendered:Option<i64>)->Result<i64,String>{
         auth::check(&self.0,s,&[Role::Manager,Role::Staff])?;
         if cart.len()>100 || cart.iter().any(|l|!l.options.valid(&l.item)) {
             return Err("Tùy chọn món không hợp lệ.".into());
@@ -270,19 +282,19 @@ impl Orders {
         }
         let lines=cart.iter().map(|l| SaleLine {code:&l.item.code,name:&l.item.name,
             quantity:i64::from(l.count),price:l.options.price(&l.item)}).collect::<Vec<_>>();
-        self.checkout_impl(&lines,payment,Some(s),Some(cart))
+        self.checkout_impl(&lines,payment,Some(s),Some(cart),tendered)
     }
 
     #[cfg(test)]
     pub fn checkout_as(&mut self,s:&Session,lines:&[SaleLine<'_>],payment:Payment)->Result<i64,String>{
         auth::check(&self.0,s,&[Role::Manager,Role::Staff])?;
-        self.checkout_impl(lines,payment,Some(s),None)
+        self.checkout_impl(lines,payment,Some(s),None,None)
     }
     #[cfg(test)]
     fn checkout(&mut self,lines:&[SaleLine<'_>],payment:Payment)->Result<i64,String>{
-        self.checkout_impl(lines,payment,None,None)
+        self.checkout_impl(lines,payment,None,None,None)
     }
-    fn checkout_impl(&mut self, lines: &[SaleLine<'_>], payment: Payment, session:Option<&Session>, custom:Option<&[CartLine]>) -> Result<i64, String> {
+    fn checkout_impl(&mut self, lines: &[SaleLine<'_>], payment: Payment, session:Option<&Session>, custom:Option<&[CartLine]>, tendered:Option<i64>) -> Result<i64, String> {
         if lines.is_empty() { return Err("Giỏ hàng đang trống.".into()); }
         let mut total = 0_i64;
         for line in lines {
@@ -292,12 +304,23 @@ impl Orders {
             total = total.checked_add(line.price.checked_mul(line.quantity).ok_or("Tổng tiền quá lớn.")?).ok_or("Tổng tiền quá lớn.")?;
         }
         if total > 1_000_000_000 { return Err("Tổng tiền quá lớn.".into()); }
+        let cash_received=match payment{
+            Payment::Cash=>{
+                let received=tendered.unwrap_or(total);
+                if !(total..=100_000_000_000).contains(&received){return Err("Tiền khách đưa chưa đủ hoặc vượt giới hạn.".into());}
+                Some((received,received-total))
+            },
+            Payment::Transfer=>None,
+        };
         let summary = lines.iter().map(|l| format!("{} ×{}", l.name, l.quantity)).collect::<Vec<_>>().join(", ");
         let summary: String = if summary.chars().count() > 199 { summary.chars().take(199).chain(std::iter::once('…')).collect() } else { summary };
         let tx = self.0.transaction().map_err(|e| e.to_string())?;
         tx.execute("INSERT INTO orders(customer,item,quantity,unit_price,status) VALUES(?1,?2,1,?3,2)", params!["Khách tại quầy",summary,total]).map_err(|e| e.to_string())?;
         let id = tx.last_insert_rowid();
         tx.execute("INSERT INTO pos_sales(order_id,payment) VALUES(?1,?2)", params![id,payment.key()]).map_err(|e| e.to_string())?;
+        if let Some((received,change))=cash_received{
+            tx.execute("INSERT INTO pos_cash_received(order_id,tendered,change_due) VALUES(?1,?2,?3)",params![id,received,change]).map_err(|e|e.to_string())?;
+        }
         if let Some(cart)=custom {
             let mut insert=tx.prepare("INSERT INTO pos_custom_lines
                 (order_id,line_no,code,name,quantity,unit_price,size,sugar,ice,toppings,description,note)
@@ -342,14 +365,16 @@ impl Orders {
     pub fn set_status(&self, id: i64, status: Status) -> Result<(), String> {
         let current = self.0.query_row("SELECT status FROM orders WHERE id = ?1", [id], |r| r.get::<_, i64>(0)).optional().map_err(|e| e.to_string())?;
         if current.is_none() { return Err("Không tìm thấy đơn.".into()); }
-        self.0.execute("UPDATE orders SET status=?1 WHERE id=?2", params![status.code(),id]).map_err(|e| e.to_string())?;
+        let changed=self.0.execute("UPDATE orders SET status=?1 WHERE id=?2 AND NOT EXISTS (SELECT 1 FROM pos_sales WHERE order_id=?2)", params![status.code(),id]).map_err(|e| e.to_string())?;
+        if changed==0{return Err("Không sửa trạng thái của hóa đơn đã thu tiền.".into());}
         Ok(())
     }
 }
 
 pub fn dong(n: i64) -> String {
-    let s = n.to_string();
+    let s = n.unsigned_abs().to_string();
     let mut o = String::with_capacity(s.len() + s.len()/3 + 4);
+    if n < 0 { o.push('-'); }
     for (i,c) in s.chars().enumerate() {
         if i > 0 && (s.len()-i)%3 == 0 { o.push('.'); }
         o.push(c);

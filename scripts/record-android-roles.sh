@@ -13,6 +13,11 @@ if [[ "${RECORD_CATALOG:-}" == true ]]; then
   video=So-Don-Android-Quan-ly-thuc-don.mp4
   stages=(01-catalog 02-toppings 03-preview 04-edited 05-staff-options 06-paid-bill 07-hidden-topping 08-original-receipt)
 fi
+if [[ "${RECORD_OPERATIONS:-}" == true ]]; then
+  test_file=AndroidOperationsRecord.test.tsx
+  video=So-Don-Android-Huy-Hoan-Doi-Soat.mp4
+  stages=(01-void 02-change 03-count 04-refund 05-refund-drawer 06-accountant)
+fi
 remote=/sdcard/so-don-test.mp4
 "${a[@]}" shell rm -f "$remote"
 "${a[@]}" shell settings put system show_touches 1

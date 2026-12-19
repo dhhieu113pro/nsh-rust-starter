@@ -63,3 +63,13 @@ Gói Linux `.tar.gz` nằm trong `.nsh/out/`. Kiểm thử cửa sổ GTK trên 
 - **Quản lý → Quản lý thực đơn** có hai tab: **Món** (tìm/lọc, thêm, sửa, giá S/M/L, xem trước) và **Topping** (tên, phụ thu và trạng thái). Chọn topping theo từng món. Mã món không đổi sau khi tạo; hình minh họa theo nhóm, chưa hỗ trợ ảnh tải lên.
 - Thay đổi lưu tại chỗ trong SQLite. Tạm ngừng bán sẽ ẩn khỏi quầy cho đơn mới, không làm đổi giá/tên trên các phiếu cũ. Chỉ Quản lý chỉnh sửa; Nhân viên bán hàng và Kế toán giữ nguyên quyền.
 - Chạy `nsh test Catalog.test.tsx` để kiểm tra hai cỡ màn hình. Nhánh thử nghiệm quay lại luồng trên Android emulator.
+
+### Hủy đơn, hoàn tiền và kết ca
+
+- Ở màn thanh toán, **Hủy đơn** lưu giỏ, lý do, người thao tác và giờ hủy. Không tạo hóa đơn đã thu tiền.
+- Với tiền mặt, nhập số tiền khách đưa để xem tiền thối, hoặc để trống nếu khách đưa đúng số tiền.
+- Sau khi đã trả tiền bên ngoài ứng dụng, quản lý vào **Xem đối soát → Hoàn toàn bộ** và ghi lý do. Chỉ được hoàn một lần. Phiếu gốc được giữ nguyên, bản in lại có ghi đã hoàn. App không khởi tạo chuyển khoản hay giao dịch qua cổng thanh toán.
+- Chọn **Kết ca** và nhập tiền lẻ đầu ca (mặc định 0) cùng số tiền đếm thực tế. Số dự kiến bằng tiền đầu ca cộng tiền mặt bán hàng trừ tiền mặt đã hoàn **trong ca của người thực hiện**. Mỗi ca là một quỹ theo phiên làm việc của tài khoản; không gộp tiền của nhiều người dùng chung két. Chuyển khoản không vào két. Kế toán xem nhật ký, không sửa.
+- Dữ liệu lưu trong SQLite. Các ca đóng trước phiên bản này không có bản đếm tiền hồi tố.
+
+Kiểm tra hồi quy: `cargo test --locked --lib`; `nsh test Operations.test.tsx`.

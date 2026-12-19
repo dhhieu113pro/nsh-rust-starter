@@ -155,6 +155,8 @@ fn admin(db:Stored<Orders>,session:Stored<Session>)->AnyElement{
 
 pub fn report(db:Stored<Orders>,session:Stored<Session>,print:Option<(Signal<Option<crate::printing::Slip>>,crate::print_ui::PrintState)>)->AnyElement{
     let role=session.get().role();let refresh=signal(0_u32);
+    let refunding=signal(None::<i64>);let why=signal(String::new());let msg=signal(String::new());
+    let closing=signal(false);let opening=signal("0".to_owned());let counted=signal(String::new());
     dynamic(move||{
        let _=refresh.get();
        match db.with(|d|d.receipts(&session.get())){
@@ -162,30 +164,100 @@ pub fn report(db:Stored<Orders>,session:Stored<Session>,print:Option<(Signal<Opt
            Ok(rows)=>{
                let transfer=rows.iter().filter(|r|r.payment==Payment::Transfer).map(|r|r.total).sum::<i64>();
                let cash=rows.iter().filter(|r|r.payment==Payment::Cash).map(|r|r.total).sum::<i64>();
+               let refunded=rows.iter().filter(|r|r.refund.is_some()).map(|r|r.total).sum::<i64>();
+               let can_close=role!=Role::Accountant;
+               let active=if can_close{db.with(|d|d.active_cash(&session.get()))}else{Ok(None)};
+               let counts=db.with(|d|d.counts(&session.get()));
+               let voids=db.with(|d|d.voids(&session.get()));
                view().gap(px(9.)).child(strong(if role==Role::Staff{"Doanh thu ca của tôi"}else{"Đối soát thanh toán"},21.,NAVY))
-                .child(line(if role==Role::Staff{"Chỉ hóa đơn đã thu tiền trong ca đang mở"}else{"Hóa đơn đã thu tiền · chế độ xem"},13.,MUTED))
+                .child(line(if role==Role::Staff{"Chỉ hóa đơn của ca đang mở"}else{"Hóa đơn đã thu tiền và nhật ký điều chỉnh"},13.,MUTED))
                 .child(view().rounded(px(16.)).bg(rgb(WHITE)).p(px(12.)).gap(px(5.))
                     .child(strong(format!("Tổng thu: {}",dong(cash+transfer)),22.,GREEN))
                     .child(line(format!("{} hóa đơn",rows.len()),13.,NAVY))
                     .child(line(format!("Tiền mặt: {}",dong(cash)),13.,NAVY))
-                    .child(line(format!("Chuyển khoản: {}",dong(transfer)),13.,NAVY)))
+                    .child(line(format!("Chuyển khoản: {}",dong(transfer)),13.,NAVY))
+                    .child(line(format!("Đã hoàn: {}",dong(refunded)),13.,MUTED))
+                    .child(strong(format!("Thu ròng: {}",dong(cash+transfer-refunded)),14.,NAVY)))
+                .child(when(move||!msg.get().is_empty(),move||line(msg.get(),14.,NAVY)))
+                .child(match active{
+                    Err(e)=>line(e,13.,NAVY).into_element(),
+                    Ok(None)=>line(if can_close{"Không có ca đang mở."}else{"Chế độ xem."},13.,MUTED).into_element(),
+                    Ok(Some((sales,refunds)))=>view().gap(px(6.)).rounded(px(13.)).bg(rgb(WHITE)).p(px(9.))
+                        .child(action("end-shift","Kết ca",false,move||{
+                            opening.set("0".into());counted.set(String::new());msg.set(String::new());closing.set(true);
+                        }))
+                        .child(when(move||closing.get(),move||view().gap(px(6.))
+                            .child(line(format!("Tiền bán: {} · Tiền hoàn: {}",dong(sales),dong(refunds)),13.,NAVY))
+                            .child(line("Tiền lẻ đầu ca (₫)",13.,NAVY))
+                            .child(field("cash-opening","Tiền lẻ đầu ca",opening))
+                            .child(line("Tiền đếm thực tế (₫)",13.,NAVY))
+                            .child(field("cash-counted","Tiền đếm thực tế",counted))
+                            .child(dynamic(move|| {
+                                let expected=crate::operations::amount(&opening.get()).map(|start|start+sales-refunds);
+                                let output=match (expected,crate::operations::amount(&counted.get())){
+                                    (Ok(value),Ok(real))=>format!("Dự kiến: {} · Chênh lệch: {}",dong(value),dong(real-value)),
+                                    (Ok(value),Err(_))=>format!("Dự kiến: {} · Nhập tiền đếm để so sánh",dong(value)),
+                                    _=>"Nhập tiền lẻ đầu ca hợp lệ.".into(),
+                                };
+                                strong(output,14.,NAVY)
+                            }))
+                            .child(action("confirm-end-shift","Lưu đối soát và kết ca",true,move||
+                                match db.with(|d|d.count_and_close(&session.get(),&opening.get(),&counted.get())){
+                                    Ok(delta)=>{closing.set(false);msg.set(format!("Đã kết ca · Chênh lệch: {}",dong(delta)));refresh.update(|v|*v+=1);},
+                                    Err(e)=>msg.set(e),
+                                }))
+                            .child(action("cancel-end-shift","Quay lại",false,move||closing.set(false)))))
+                        .into_element(),
+                })
                 .child(rows.into_iter().map(|o|{
+                    let id=o.id;let payment=o.payment;
                     let slip=print.map(|_|crate::printing::Slip::receipt(&o));
+                    let can_refund=role==Role::Manager&&o.refund.is_none();
                     view().rounded(px(12.)).bg(rgb(WHITE)).p(px(10.)).gap(px(4.))
-                    .child(strong(format!("#{:04} · {}",o.id,dong(o.total)),15.,NAVY))
+                    .child(strong(format!("#{:04} · {}",id,dong(o.total)),15.,NAVY))
                     .child(o.detail_lines.is_empty().then(||line(o.items,13.,NAVY)))
                     .child(o.detail_lines.into_iter().map(|item|line(item,13.,NAVY)))
-                    .child(line(format!("{} · {}",o.payment.label(),o.staff.as_deref().unwrap_or("Chưa gán nhân viên")),12.,MUTED))
+                    .child(line(format!("{} · {}",payment.label(),o.staff.as_deref().unwrap_or("Chưa gán nhân viên")),12.,MUTED))
+                    .child(o.cash.map(|(received,change)|line(format!("Khách đưa: {} · Tiền thối: {}",dong(received),dong(change)),12.,MUTED)))
+                    .child(o.refund.map(|r|strong(format!("Đã hoàn tiền · {} · {} · {}",r.actor,r.time,r.reason),13.,0x963b17)))
                     .child(slip.zip(print).map(|(data,(show,printer))|{
                         let copy=data.clone();
                         view().flex_row().flex_wrap().gap(px(6.))
-                            .child(action(&format!("reprint-{}",o.id),"In hóa đơn",false,move||printer.send(db,session,copy.clone())))
-                            .child(action(&format!("receipt-preview-{}",o.id),"Xem hóa đơn",false,move||show.set(Some(data.clone()))))
+                            .child(action(&format!("reprint-{id}"),"In hóa đơn",false,move||printer.send(db,session,copy.clone())))
+                            .child(action(&format!("receipt-preview-{id}"),"Xem hóa đơn",false,move||show.set(Some(data.clone()))))
                     }))
+                    .child(can_refund.then(||action(&format!("refund-{id}"),"Hoàn toàn bộ",false,move||{
+                        why.set(String::new());msg.set(String::new());refunding.set(Some(id));
+                    })))
+                    .child(when(move||refunding.get()==Some(id),move||view().gap(px(5.))
+                        .child(line(if payment==Payment::Cash{
+                            "Chỉ xác nhận sau khi đã trả tiền mặt. Khoản chi tính vào ca của bạn."
+                        }else{"Chỉ xác nhận sau khi đã chuyển trả tiền. App không tự chuyển khoản."},13.,NAVY))
+                        .child(field("refund-reason","Lý do hoàn tiền",why))
+                        .child(action("confirm-refund","Đã trả tiền, lưu hoàn tiền",true,move||
+                            match db.with(|d|d.refund(&session.get(),id,&why.get())){
+                                Ok(())=>{refunding.set(None);msg.set(format!("Đã lưu hoàn tiền đơn #{id:04}."));refresh.update(|v|*v+=1);},
+                                Err(e)=>msg.set(e),
+                            }))
+                        .child(action("cancel-refund","Quay lại",false,move||refunding.set(None)))))
                 }))
-                .child((role==Role::Staff).then(||action("end-shift","Kết ca",false,move||{
-                    if db.with(|d|d.end_shift(&session.get())).is_ok(){refresh.update(|v|*v+=1);}
-                }))).into_element()
+                .child(match voids{
+                    Err(e)=>line(e,13.,NAVY).into_element(),
+                    Ok(rows)=>view().gap(px(5.)).child(strong("Đơn chưa thu tiền đã hủy",16.,NAVY))
+                        .child(rows.into_iter().map(|v|view().rounded(px(10.)).p(px(8.)).bg(rgb(WHITE))
+                            .child(strong(format!("Đơn tạm #{:04} · {}",v.id,dong(v.total)),13.,NAVY))
+                            .child(line(format!("{} · {} · {}",v.actor,v.time,v.reason),12.,MUTED))
+                            .child(line(v.items,12.,NAVY)))).into_element(),
+                })
+                .child(match counts{
+                    Err(e)=>line(e,13.,NAVY).into_element(),
+                    Ok(rows)=>view().gap(px(5.)).child(strong("Nhật ký kết ca",16.,NAVY))
+                        .child(rows.into_iter().map(|c|view().rounded(px(10.)).p(px(8.)).bg(rgb(WHITE))
+                            .child(strong(format!("Ca #{} · {} · {}",c.id,c.name,c.time),13.,NAVY))
+                            .child(line(format!("Đầu ca: {} · Bán: {} · Hoàn: {}",dong(c.opening),dong(c.sales),dong(c.refunds)),12.,NAVY))
+                            .child(line(format!("Dự kiến: {} · Đếm: {}",dong(c.expected()),dong(c.counted)),12.,NAVY))
+                            .child(strong(format!("Chênh lệch: {}",dong(c.difference())),13.,NAVY)))).into_element(),
+                }).into_element()
            }
        }
     })

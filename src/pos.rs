@@ -39,6 +39,7 @@ pub fn front(db:Stored<Orders>, session:Stored<Session>, logout:impl Fn()+Copy+'
     let basket=signal(Vec::<CartLine>::new()); let search=signal(String::new());
     let category=signal(None::<Category>); let archive=signal(false);
     let review=signal(false); let payment=signal(Payment::Cash);
+    let tender=signal(String::new()); let void_reason=signal(String::new()); let voiding=signal(false);
     let notice=signal(String::new()); let fault=signal(String::new());
     let compact=move || window().width.0 < 550.;
     let edit=signal(None::<(usize,Option<usize>)>);
@@ -128,6 +129,21 @@ pub fn front(db:Stored<Orders>, session:Stored<Session>, logout:impl Fn()+Copy+'
                             if saved { edit.set(None);fault.set(String::new()); }
                             else { fault.set("Đã đạt giới hạn số lượng trong giỏ.".into()); }
                         })).into_element()
+            } else if voiding.get() {
+                view().flex_1().gap(px(9.))
+                    .child(strong("Hủy đơn chưa thanh toán",20.,TEXT))
+                    .child(label("Đơn sẽ không tính vào doanh thu. Lý do được lưu trong nhật ký.",13.,MUTED))
+                    .child(label(format!("{} món · {}",details(&basket.get()).0,dong(details(&basket.get()).1)),15.,TEXT))
+                    .child(input().test_id("void-reason").value(move||void_reason.get()).on_change(move|s:&str|void_reason.set(s.to_owned()))
+                        .placeholder("Lý do hủy").min_h(px(46.)).px(px(10.)).rounded(px(10.)).bg(rgb(WHITE)))
+                    .child(when(move||!fault.get().is_empty(),move||label(fault.get(),13.,0xb42a29)))
+                    .child(chip("confirm-void","Xác nhận hủy đơn",true,move||{
+                        match db.with(|d|d.void_cart(&session.get(),&basket.get(),&void_reason.get())){
+                            Ok(id)=>{basket.set(Vec::new());review.set(false);voiding.set(false);notice.set(format!("Đã hủy đơn tạm #{id:04}."));fault.set(String::new());},
+                            Err(e)=>fault.set(e),
+                        }
+                    }))
+                    .child(chip("back-void","Giữ đơn",false,move||{voiding.set(false);fault.set(String::new());})).into_element()
             } else if archive.get() {
                 scroll().flex_1().child(crate::portal::report(db,session,Some((print,printer)))).into_element()
             } else if review.get() {
@@ -154,17 +170,33 @@ pub fn front(db:Stored<Orders>, session:Stored<Session>, logout:impl Fn()+Copy+'
                             let active=payment.get()==p;
                             cta(p.label(),if active { GREEN } else { BG },if active{WHITE}else{NAVY},move || payment.set(p))
                         })))
+                        .child((payment.get()==Payment::Cash).then(||view().gap(px(3.))
+                            .child(label("Tiền khách đưa (₫)",12.,MUTED))
+                            .child(input().test_id("cash-tendered").value(move||tender.get()).on_change(move|v:&str|tender.set(v.to_owned()))
+                                .placeholder("Để trống nếu khách đưa đủ").min_h(px(42.)).px(px(10.)).rounded(px(9.)).bg(rgb(BG)))
+                            .child(dynamic(move|| {
+                                let total=details(&basket.get()).1; let raw=tender.get();
+                                let output=if raw.trim().is_empty(){dong(0)}else{match crate::operations::amount(&raw){
+                                    Ok(n) if n>=total=>dong(n-total), Ok(n)=>format!("còn thiếu {}",dong(total-n)), Err(_)=>"số tiền không hợp lệ".into(),
+                                }};
+                                label(format!("Tiền thối: {output}"),13.,GREEN)
+                            }))))
                         .child(label("Chỉ xác nhận sau khi đã nhận tiền. Không kết nối cổng thanh toán.",11.,MUTED)))
                     .child(when(move||!basket.get().is_empty(),move||
                         view().flex_row().flex_wrap().gap(px(6.))
                             .child(chip("direct-prebill","In tạm tính",false,move||quote(false)))
-                            .child(chip("open-prebill","Xem tạm tính",false,move||quote(true)))))
+                            .child(chip("open-prebill","Xem tạm tính",false,move||quote(true)))
+                            .child(chip("void-cart","Hủy đơn",false,move||{void_reason.set(String::new());fault.set(String::new());voiding.set(true);}))))
                     .child(when(move || !fault.get().is_empty(),move || label(fault.get(),13.,0xb42a29)))
                     .child(view().flex_row().items_center().justify_between().gap(px(8.)).rounded(px(15.)).bg(rgb(NAVY)).p(px(10.))
                         .child(view().gap(px(3.)).child(label("Tổng thanh toán",11.,0xc5d4eb)).child(strong(dong(details(&basket.get()).1),21.,WHITE)))
                         .child(button().disabled(move||basket.get().is_empty()).min_h(px(44.)).px(px(12.)).rounded(px(11.)).bg(rgb(GREEN)).child(strong("Xác nhận đã nhận",13.,WHITE)).on_press(move || {
                             let selected=basket.get();
-                            match db.with(|d|d.checkout_custom_as(&session.get(),&selected,payment.get())) {
+                            let method=payment.get(); let raw=tender.get();
+                            let given=if method==Payment::Cash&&!raw.trim().is_empty(){
+                                match crate::operations::amount(&raw){Ok(n)=>Some(n),Err(e)=>{fault.set(e);return;}}
+                            }else{None};
+                            match db.with(|d|d.checkout_tendered(&session.get(),&selected,method,given)) {
                                 Ok(id)=>{printer.message.set(String::new());latest_paid.set(Some(id));basket.set(Vec::new());review.set(false);fault.set(String::new());notice.set(format!("Đã lưu đơn #{id:04} · {}",dong(details(&selected).1)));},
                                 Err(e)=>fault.set(e),
                             }
@@ -218,10 +250,10 @@ pub fn front(db:Stored<Orders>, session:Stored<Session>, logout:impl Fn()+Copy+'
                             .child(text(move ||dong(details(&basket.get()).1)).text_size(px(21.)).font_weight(FontWeight::BOLD).text_color(rgb(WHITE))))
                         .child(button().disabled(move || details(&basket.get()).0==0).min_h(px(44.)).rounded(px(12.)).px(px(12.))
                             .bg(move ||rgb(if details(&basket.get()).0==0 {0x33526a}else{GREEN})).active(|s|s.opacity(0.8))
-                            .on_press(move || {payment.set(Payment::Cash);review.set(true);})
+                            .on_press(move || {payment.set(Payment::Cash);tender.set(String::new());review.set(true);})
                             .child(strong("Thanh toán",13.,WHITE)))).into_element()
             }))
-            .child(when(move||print.get().is_none(),move||view().flex_row().gap(px(6.)).rounded(px(14.)).bg(rgb(WHITE)).p(px(5.)).shadow_sm()
+            .child(when(move||print.get().is_none()&&!voiding.get(),move||view().flex_row().gap(px(6.)).rounded(px(14.)).bg(rgb(WHITE)).p(px(5.)).shadow_sm()
                 .child(view().flex_1().child(dynamic(move ||cta("Bán hàng",if !archive.get(){GREEN}else{WHITE},if !archive.get(){WHITE}else{NAVY},move ||{edit.set(None);fault.set(String::new());archive.set(false);}))))
                 .child(view().flex_1().child(dynamic(move ||cta("Doanh thu ca",if archive.get(){GREEN}else{WHITE},if archive.get(){WHITE}else{NAVY},move ||{edit.set(None);fault.set(String::new());archive.set(true);}))))))).into_element()
 }

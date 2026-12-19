@@ -4,6 +4,7 @@ mod catalog_ui;
 mod customize;
 mod menu;
 mod orders;
+mod operations;
 mod portal;
 mod pos;
 mod printing;
