@@ -26,6 +26,8 @@ cleanup
 rec=
 tail -120 "$out/android-role-test.log"
 [[ "$result" == "0" ]]
+test -s "$out/03e-prebill-printed.png"
+test -s "$out/04c-paid-printed.png"
 test -s "$out/09-manager-reconcile.png"
 test -s "$out/08-accountant-readonly.png"
 "${a[@]}" pull "$remote" "$out/So-Don-Android-3-vai-tro.mp4"

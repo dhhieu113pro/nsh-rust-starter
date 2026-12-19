@@ -4,6 +4,7 @@ use crate::menu::{drink_art,folded,Category,MENU};
 use crate::orders::{dong,Orders,Payment};
 use crate::customize::{CartLine,Options,LEVELS,SIZES,TOPPINGS};
 use crate::auth::{Role,Session};
+use crate::printing::Slip;
 
 const BG:u32=0xeaf3fa; const WHITE:u32=0xffffff; const NAVY:u32=0x13253c;
 const TEXT:u32=0x112337; const MUTED:u32=0x52677d; const BLUE:u32=0x246bdf;
@@ -39,6 +40,8 @@ pub fn front(db:Stored<Orders>, session:Stored<Session>, logout:impl Fn()+Copy+'
     let edit=signal(None::<(usize,Option<usize>)>);
     let draft=signal(Options::default());
     let note=signal(String::new());
+    let print=signal(None::<Slip>);
+    let latest_paid=signal(None::<i64>);
     let add=move |item:usize, options:Options| {
         let mut accepted=true;
         basket.update(|b| {
@@ -57,7 +60,9 @@ pub fn front(db:Stored<Orders>, session:Stored<Session>, logout:impl Fn()+Copy+'
                     .child(view().w(px(40.)).h(px(40.)).rounded(px(13.)).bg(rgb(GREEN)).items_center().justify_center().child(strong("☕",21.,WHITE)))
                     .child(view().gap(px(2.)).child(strong("Sổ Đơn · Quầy cà phê",17.,TEXT)).child(label(format!("{} · {}",session.get().name(),session.get().role().label()),10.,GREEN))))
                 .child(view().flex_row().gap(px(4.)).child((session.get().role()==Role::Manager).then(||cta("Quản lý",ACTIVE,GREEN,manager_home))).child(button().test_id("logout").on_press(logout).p(px(8.)).rounded(px(10.)).bg(rgb(ACTIVE)).child(strong("Ra",12.,GREEN)))))
-            .child(dynamic(move || if let Some((item,existing))=edit.get() {
+            .child(dynamic(move || if let Some(slip)=print.get() {
+                crate::print_ui::preview(db,session,print,slip)
+            } else if let Some((item,existing))=edit.get() {
                 let d=MENU[item];
                 let opts=draft.get();
                 let pct=move |field:&'static str,value:u8|
@@ -95,7 +100,7 @@ pub fn front(db:Stored<Orders>, session:Stored<Session>, logout:impl Fn()+Copy+'
                             else { fault.set("Đã đạt giới hạn số lượng trong giỏ.".into()); }
                         })).into_element()
             } else if archive.get() {
-                scroll().flex_1().child(crate::portal::report(db,session)).into_element()
+                scroll().flex_1().child(crate::portal::report(db,session,Some(print))).into_element()
             } else if review.get() {
                 view().flex_1().gap(px(9.))
                     .child(view().flex_row().justify_between().items_center()
@@ -121,13 +126,17 @@ pub fn front(db:Stored<Orders>, session:Stored<Session>, logout:impl Fn()+Copy+'
                             cta(p.label(),if active { GREEN } else { BG },if active{WHITE}else{NAVY},move || payment.set(p))
                         })))
                         .child(label("Chỉ xác nhận sau khi đã nhận tiền. Không kết nối cổng thanh toán.",11.,MUTED)))
+                    .child(when(move||!basket.get().is_empty(),move||chip("open-prebill","In tạm tính",false,move||{
+                        let cart=basket.get();
+                        if !cart.is_empty(){print.set(Some(Slip::quote(&cart,session.get().name(),details(&cart).1)));}
+                    })))
                     .child(when(move || !fault.get().is_empty(),move || label(fault.get(),13.,0xb42a29)))
                     .child(view().flex_row().items_center().justify_between().gap(px(8.)).rounded(px(15.)).bg(rgb(NAVY)).p(px(10.))
                         .child(view().gap(px(3.)).child(label("Tổng thanh toán",11.,0xc5d4eb)).child(strong(dong(details(&basket.get()).1),21.,WHITE)))
                         .child(button().disabled(move||basket.get().is_empty()).min_h(px(44.)).px(px(12.)).rounded(px(11.)).bg(rgb(GREEN)).child(strong("Xác nhận đã nhận",13.,WHITE)).on_press(move || {
                             let selected=basket.get();
                             match db.with(|d|d.checkout_custom_as(&session.get(),&selected,payment.get())) {
-                                Ok(id)=>{basket.set(Vec::new());review.set(false);fault.set(String::new());notice.set(format!("Đã lưu đơn #{id:04} · {}",dong(details(&selected).1)));},
+                                Ok(id)=>{latest_paid.set(Some(id));basket.set(Vec::new());review.set(false);fault.set(String::new());notice.set(format!("Đã lưu đơn #{id:04} · {}",dong(details(&selected).1)));},
                                 Err(e)=>fault.set(e),
                             }
                         }))).into_element()
@@ -141,6 +150,12 @@ pub fn front(db:Stored<Orders>, session:Stored<Session>, logout:impl Fn()+Copy+'
                     })))
                     .child(when(move || !notice.get().is_empty(),move ||
                         view().rounded(px(10.)).p(px(9.)).bg(rgb(ACTIVE)).child(strong(notice.get(),13.,GREEN))))
+                    .child(dynamic(move||latest_paid.get().map(|id|chip("open-paid-bill","In hóa đơn",false,move||{
+                        match db.with(|d|d.paid_receipt(&session.get(),id)){
+                            Ok(receipt)=>print.set(Some(Slip::receipt(&receipt))),
+                            Err(e)=>notice.set(e),
+                        }
+                    }))))
                     .child(scroll().flex_1().child(dynamic(move ||{
                         let q=folded(search.get().trim()); let c=category.get(); let selected=basket.get();
                         let matches=MENU.iter().copied().enumerate().filter(|(_,d)|
@@ -179,7 +194,7 @@ pub fn front(db:Stored<Orders>, session:Stored<Session>, logout:impl Fn()+Copy+'
                             .on_press(move || {payment.set(Payment::Cash);review.set(true);})
                             .child(strong("Thanh toán",13.,WHITE)))).into_element()
             }))
-            .child(view().flex_row().gap(px(6.)).rounded(px(14.)).bg(rgb(WHITE)).p(px(5.)).shadow_sm()
+            .child(when(move||print.get().is_none(),move||view().flex_row().gap(px(6.)).rounded(px(14.)).bg(rgb(WHITE)).p(px(5.)).shadow_sm()
                 .child(view().flex_1().child(dynamic(move ||cta("Bán hàng",if !archive.get(){GREEN}else{WHITE},if !archive.get(){WHITE}else{NAVY},move ||{edit.set(None);fault.set(String::new());archive.set(false);}))))
-                .child(view().flex_1().child(dynamic(move ||cta("Doanh thu ca",if archive.get(){GREEN}else{WHITE},if archive.get(){WHITE}else{NAVY},move ||{edit.set(None);fault.set(String::new());archive.set(true);})))))).into_element()
+                .child(view().flex_1().child(dynamic(move ||cta("Doanh thu ca",if archive.get(){GREEN}else{WHITE},if archive.get(){WHITE}else{NAVY},move ||{edit.set(None);fault.set(String::new());archive.set(true);}))))))).into_element()
 }

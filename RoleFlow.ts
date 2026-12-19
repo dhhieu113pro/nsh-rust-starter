@@ -48,10 +48,32 @@ export async function roleFlow(app:App, stage:Stage=async()=>{}) {
       await press("save-options");
       has("Ghi chú: Topping riêng cho khách");
     }
-    if(transfer){await app.press("Chuyển khoản / QR");}
+    if(transfer){
+      await press("open-prebill");
+      has("CHƯA THANH TOÁN");
+      has("TỔNG: 123.000 ₫");
+      expect(app.texts()).not.toContain("Mã đơn #0001");
+      await stage("03d-prebill-preview");
+      await press("confirm-print");
+      has("Đã in mô phỏng · không gửi máy in thật.");
+      await stage("03e-prebill-printed");
+      await press("close-print-preview");
+      await app.press("Chuyển khoản / QR");
+    }
     await stage(transfer?"04-transfer":"06-cash");
     await app.press("Xác nhận đã nhận");
     expect(app.texts().some(l=>l.startsWith("Đã lưu đơn #"))).toBe(true);
+    if(transfer){
+      expect(app.texts()).not.toContain("Đã in mô phỏng · không gửi máy in thật.");
+      await press("open-paid-bill");
+      has("PHIẾU ĐÃ THANH TOÁN");
+      has("Mã đơn #0001");
+      await stage("04b-paid-bill");
+      await press("confirm-print");
+      has("Đã in mô phỏng · không gửi máy in thật.");
+      await stage("04c-paid-printed");
+      await press("close-print-preview");
+    }
     await app.press("Doanh thu ca");
     expect(app.texts()).toContain(transfer?"Tổng thu: 123.000 ₫":"Tổng thu: 35.000 ₫");
   };
@@ -97,6 +119,7 @@ export async function roleFlow(app:App, stage:Stage=async()=>{}) {
   expect(app.texts()).toContain("Tiền mặt: 35.000 ₫");
   expect(app.texts()).toContain("Chuyển khoản: 123.000 ₫");
   expect(app.texts()).not.toContain("Thanh toán");
+  expect(app.texts()).not.toContain("In hóa đơn");
   expect(app.texts()).not.toContain("Kết ca");
   expect(app.texts()).not.toContain("Quản lý tài khoản");
   expect(app.texts().some(t=>t.includes("Ghi chú: Topping riêng cho khách"))).toBe(true);

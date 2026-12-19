@@ -4,6 +4,8 @@ mod menu;
 mod orders;
 mod portal;
 mod pos;
+mod printing;
+mod print_ui;
 
 use nsh_core::{element::desktop::window as app_window, prelude::*};
 use orders::Orders;

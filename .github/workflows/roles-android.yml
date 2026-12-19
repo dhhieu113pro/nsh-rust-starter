@@ -1,7 +1,7 @@
 name: Android 3-role test and recording
 on:
   push:
-    branches: [feature/roles-android, feature/menu-options]
+    branches: [feature/roles-android, feature/menu-options, feature/receipt-printing]
   workflow_dispatch:
 
 permissions:

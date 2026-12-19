@@ -83,6 +83,11 @@ impl Orders {
               note TEXT NOT NULL CHECK(length(note) <= 200),
               PRIMARY KEY(order_id,line_no)
             );
+            CREATE TABLE IF NOT EXISTS pos_printer (
+              id INTEGER PRIMARY KEY CHECK(id=1),
+              ipv4 TEXT NOT NULL,
+              port INTEGER NOT NULL CHECK(port BETWEEN 1 AND 65535)
+            );
             PRAGMA foreign_keys=ON;",
         ).map_err(|e| e.to_string())?;
         auth::schema(&conn)?;
@@ -121,16 +126,40 @@ impl Orders {
     pub fn login(&self,id:i64,role:Role,pin:&str)->Result<Session,String>{auth::login(&self.0,id,role,pin)}
     pub fn end_shift(&self,s:&Session)->Result<(),String>{auth::end_shift(&self.0,s)}
 
-    pub fn receipts(&self,s:&Session)->Result<Vec<Receipt>,String>{
+    pub fn printer(&self,s:&Session)->Result<Option<std::net::SocketAddrV4>,String>{
+        auth::check(&self.0,s,&[Role::Manager,Role::Staff])?;
+        let row=self.0.query_row("SELECT ipv4,port FROM pos_printer WHERE id=1",[],|r|
+            Ok((r.get::<_,String>(0)?,r.get::<_,i64>(1)?))).optional().map_err(|e|e.to_string())?;
+        row.map(|(ip,port)|crate::printing::endpoint(&ip,&port.to_string())).transpose()
+    }
+
+    pub fn set_printer(&self,s:&Session,endpoint:Option<std::net::SocketAddrV4>)->Result<(),String>{
+        auth::check(&self.0,s,&[Role::Manager])?;
+        if let Some(a)=endpoint {
+            crate::printing::endpoint(&a.ip().to_string(),&a.port().to_string())?;
+            self.0.execute("INSERT OR REPLACE INTO pos_printer(id,ipv4,port) VALUES(1,?1,?2)",
+                params![a.ip().to_string(),i64::from(a.port())]).map_err(|e|e.to_string())?;
+        } else { self.0.execute("DELETE FROM pos_printer WHERE id=1",[]).map_err(|e|e.to_string())?; }
+        Ok(())
+    }
+
+    pub fn receipts(&self,s:&Session)->Result<Vec<Receipt>,String>{self.receipts_where(s,None)}
+
+    pub fn paid_receipt(&self,s:&Session,id:i64)->Result<Receipt,String>{
+        auth::check(&self.0,s,&[Role::Manager,Role::Staff])?;
+        self.receipts_where(s,Some(id))?.pop().ok_or("Không tìm thấy phiếu đã thanh toán.".into())
+    }
+
+    fn receipts_where(&self,s:&Session,only_id:Option<i64>)->Result<Vec<Receipt>,String>{
         auth::check(&self.0,s,&Role::ALL)?;
         let mut q=self.0.prepare("SELECT o.id,o.item,o.unit_price,p.payment,u.name
             FROM pos_sales p JOIN orders o ON o.id=p.order_id
             LEFT JOIN sale_attribution a ON a.order_id=p.order_id
             LEFT JOIN local_accounts u ON u.id=a.account_id
             LEFT JOIN shifts sh ON sh.id=a.shift_id
-            WHERE (?1 != 'staff' OR (a.account_id=?2 AND sh.ended_at IS NULL))
+            WHERE (?1 != 'staff' OR (a.account_id=?2 AND sh.ended_at IS NULL)) AND (?3 IS NULL OR o.id=?3)
             ORDER BY o.id DESC").map_err(|e|e.to_string())?;
-        let rows=q.query_map(params![s.role().key(),s.id()],|r|Ok(Receipt{
+        let rows=q.query_map(params![s.role().key(),s.id(),only_id],|r|Ok(Receipt{
             id:r.get(0)?,items:r.get(1)?,total:r.get(2)?,
             payment:if r.get::<_,String>(3)?=="cash"{Payment::Cash}else{Payment::Transfer},
             staff:r.get(4)?,detail_lines:Vec::new()

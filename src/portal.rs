@@ -101,7 +101,7 @@ fn login(db:Stored<Orders>,who:Signal<Option<Session>>)->AnyElement{
       }))))
 }
 #[derive(Clone,Copy,PartialEq,Eq)]
-enum Page{Home,Pos,Accounts,Reports}
+enum Page{Home,Pos,Accounts,Reports,Printer}
 
 fn signed_in(db:Stored<Orders>,s:Session,who:Signal<Option<Session>>)->AnyElement{
     let role=s.role(); let state=stored(s);
@@ -112,11 +112,13 @@ fn signed_in(db:Stored<Orders>,s:Session,who:Signal<Option<Session>>)->AnyElemen
             let current=state.get();
             let details=match p {
                 Page::Accounts if role==Role::Manager=>admin(db,state),
+                Page::Printer if role==Role::Manager=>crate::print_ui::settings(db,state),
                 Page::Home if role==Role::Manager=>view().gap(px(8.))
                     .child(action("admin-accounts","Quản lý tài khoản",true,move||page.set(Page::Accounts)))
                     .child(action("manager-pos","Mở quầy bán hàng",false,move||page.set(Page::Pos)))
-                    .child(action("manager-report","Xem đối soát",false,move||page.set(Page::Reports))).into_element(),
-                Page::Reports=>report(db,state),
+                    .child(action("manager-report","Xem đối soát",false,move||page.set(Page::Reports)))
+                    .child(action("manager-printer","Máy in hóa đơn",false,move||page.set(Page::Printer))).into_element(),
+                Page::Reports=>report(db,state,None),
                 _=>line("Tài khoản này không có quyền thực hiện.",14.,NAVY).into_element(),
             };
             base(paper().child(strong(format!("{} · {}",current.role().label(),current.name()),22.,NAVY))
@@ -149,7 +151,7 @@ fn admin(db:Stored<Orders>,session:Stored<Session>)->AnyElement{
      }))).into_element()
 }
 
-pub fn report(db:Stored<Orders>,session:Stored<Session>)->AnyElement{
+pub fn report(db:Stored<Orders>,session:Stored<Session>,print:Option<Signal<Option<crate::printing::Slip>>>)->AnyElement{
     let role=session.get().role();let refresh=signal(0_u32);
     dynamic(move||{
        let _=refresh.get();
@@ -165,11 +167,15 @@ pub fn report(db:Stored<Orders>,session:Stored<Session>)->AnyElement{
                     .child(line(format!("{} hóa đơn",rows.len()),13.,NAVY))
                     .child(line(format!("Tiền mặt: {}",dong(cash)),13.,NAVY))
                     .child(line(format!("Chuyển khoản: {}",dong(transfer)),13.,NAVY)))
-                .child(rows.into_iter().map(|o|view().rounded(px(12.)).bg(rgb(WHITE)).p(px(10.)).gap(px(4.))
+                .child(rows.into_iter().map(|o|{
+                    let slip=print.map(|_|crate::printing::Slip::receipt(&o));
+                    view().rounded(px(12.)).bg(rgb(WHITE)).p(px(10.)).gap(px(4.))
                     .child(strong(format!("#{:04} · {}",o.id,dong(o.total)),15.,NAVY))
                     .child(o.detail_lines.is_empty().then(||line(o.items,13.,NAVY)))
                     .child(o.detail_lines.into_iter().map(|item|line(item,13.,NAVY)))
-                    .child(line(format!("{} · {}",o.payment.label(),o.staff.as_deref().unwrap_or("Chưa gán nhân viên")),12.,MUTED))))
+                    .child(line(format!("{} · {}",o.payment.label(),o.staff.as_deref().unwrap_or("Chưa gán nhân viên")),12.,MUTED))
+                    .child(slip.zip(print).map(|(data,show)|action(&format!("reprint-{}",o.id),"In hóa đơn",false,move||show.set(Some(data.clone())))))
+                }))
                 .child((role==Role::Staff).then(||action("end-shift","Kết ca",false,move||{
                     if db.with(|d|d.end_shift(&session.get())).is_ok(){refresh.update(|v|*v+=1);}
                 }))).into_element()
