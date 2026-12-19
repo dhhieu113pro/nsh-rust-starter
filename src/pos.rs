@@ -24,8 +24,8 @@ fn cta(t:impl Into<SharedString>, bg:u32, fg:u32, f:impl Fn()+'static)->impl Int
 fn details(cart:&[CartLine])->(u32,i64) {
     cart.iter().fold((0,0),|(n,total),l|(n+u32::from(l.count),total+l.options.price(l.item)*i64::from(l.count)))
 }
-fn chip(id:impl Into<SharedString>, title:impl Into<SharedString>, selected:bool, f:impl Fn()+'static)->impl IntoElement {
-    button().test_id(id).min_h(px(44.)).px(px(12.)).py(px(9.)).rounded(px(11.))
+fn chip(id:impl AsRef<str>, title:impl Into<SharedString>, selected:bool, f:impl Fn()+'static)->impl IntoElement {
+    button().test_id(id.as_ref()).min_h(px(44.)).px(px(12.)).py(px(9.)).rounded(px(11.))
         .justify_center().bg(rgb(if selected { BLUE } else { BG })).active(|s|s.opacity(0.75))
         .on_press(f).child(strong(title,13.,if selected { WHITE } else { NAVY }))
 }
@@ -157,7 +157,7 @@ pub fn front(db:Stored<Orders>, session:Stored<Session>, logout:impl Fn()+Copy+'
                                     .child(view().w_full().h(px(if small {76.}else{112.})).items_center().justify_center()
                                         .child(svg(drink_art(d)).w_full().h(px(if small {76.}else{112.})).object_fit(ResizeMode::Contain)))
 
-                                    .child(button().test_id(format!("options-{}",d.code)).accessibility_label(Some(format!("Tùy chọn {}",d.name).into()))
+                                    .child(button().test_id(&format!("options-{}",d.code)).accessibility_label(Some(format!("Tùy chọn {}",d.name).into()))
                                         .min_h(px(44.)).rounded(px(8.)).bg(rgb(BG)).px(px(4.)).on_press(move || {
                                             note.set(String::new());draft.set(Options::default());edit.set(Some((i,None)));
                                         }).child(view().gap(px(2.)).child(strong(d.name,if small{12.}else{15.},TEXT))
