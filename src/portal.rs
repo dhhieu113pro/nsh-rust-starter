@@ -243,7 +243,7 @@ pub fn report(db:Stored<Orders>,session:Stored<Session>,print:Option<(Signal<Opt
                 }))
                 .child(match voids{
                     Err(e)=>line(e,13.,NAVY).into_element(),
-                    Ok(rows)=>view().gap(px(5.)).child(strong("Đơn chưa thu tiền đã hủy",16.,NAVY))
+                    Ok(rows)=>view().gap(px(5.)).child(strong("Đơn đã hủy · 30 gần nhất",16.,NAVY))
                         .child(rows.into_iter().map(|v|view().rounded(px(10.)).p(px(8.)).bg(rgb(WHITE))
                             .child(strong(format!("Đơn tạm #{:04} · {}",v.id,dong(v.total)),13.,NAVY))
                             .child(line(format!("{} · {} · {}",v.actor,v.time,v.reason),12.,MUTED))
@@ -251,7 +251,7 @@ pub fn report(db:Stored<Orders>,session:Stored<Session>,print:Option<(Signal<Opt
                 })
                 .child(match counts{
                     Err(e)=>line(e,13.,NAVY).into_element(),
-                    Ok(rows)=>view().gap(px(5.)).child(strong("Nhật ký kết ca",16.,NAVY))
+                    Ok(rows)=>view().gap(px(5.)).child(strong("Nhật ký kết ca · 30 gần nhất",16.,NAVY))
                         .child(rows.into_iter().map(|c|view().rounded(px(10.)).p(px(8.)).bg(rgb(WHITE))
                             .child(strong(format!("Ca #{} · {} · {}",c.id,c.name,c.time),13.,NAVY))
                             .child(line(format!("Đầu ca: {} · Bán: {} · Hoàn: {}",dong(c.opening),dong(c.sales),dong(c.refunds)),12.,NAVY))
