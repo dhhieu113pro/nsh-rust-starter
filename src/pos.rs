@@ -186,7 +186,7 @@ pub fn front(db:Stored<Orders>, session:Stored<Session>, logout:impl Fn()+Copy+'
                             Err(e)=>fault.set(e),
                         }
                     }))
-                    .child(chip("back-void","Giữ đơn",false,move||{voiding.set(false);fault.set(String::new());})).into_element()
+                    .child(chip("back-void","Quay lại",false,move||{voiding.set(false);fault.set(String::new());})).into_element()
             } else if archive.get() {
                 scroll().flex_1().child(crate::portal::report(db,session,Some((print,printer)))).into_element()
             } else if review.get() {

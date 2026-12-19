@@ -272,13 +272,13 @@ impl Orders {
         let current=catalog::products(&self.0)?;
         for line in cart {
             let Some(now)=current.iter().find(|p|p.code==line.item.code) else {
-                return Err("Món không còn bán. Hãy tải lại thực đơn.".into());
+                return Err(format!("{} không còn bán. Hãy đổi món hoặc hủy đơn.",line.item.name));
             };
             if !line.options.valid(now) || now.name!=line.item.name || now.category!=line.item.category
                 || line.options.price(now)!=line.options.price(&line.item)
                 || line.options.description(now)!=line.options.description(&line.item)
             {
-                return Err("Thực đơn đã thay đổi. Mở lại quầy và chọn món lại.".into());
+                return Err(format!("{} đã đổi giá hoặc tùy chọn. Sửa lại món trước khi thu tiền.",line.item.name));
             }
         }
         let lines=cart.iter().map(|l| SaleLine {code:&l.item.code,name:&l.item.name,

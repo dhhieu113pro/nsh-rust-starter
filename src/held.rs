@@ -101,7 +101,12 @@ mod tests{
         assert!(db.checkout_tendered(&staff,&saved,Payment::Cash,None,Some(old)).is_err());
         let (key,_,saved)=db.open_held(&staff,id).unwrap();
         assert!(db.checkout_tendered(&staff,&saved,Payment::Cash,Some(1),Some(key)).is_err());
-        assert!(db.open_held(&staff,id).is_ok());
+        let mut changed=saved[0].item.clone(); changed.prices[2]+=1_000;
+        db.save_product(&manager,true,&changed).unwrap();
+        let err=db.checkout_tendered(&staff,&saved,Payment::Cash,None,Some(key)).unwrap_err();
+        assert!(err.contains(&saved[0].item.name));
+        assert_eq!(db.open_held(&staff,id).unwrap().2,cart);
+        db.save_product(&manager,true,&saved[0].item).unwrap();
         db.checkout_tendered(&staff,&saved,Payment::Cash,None,Some(key)).unwrap();
         assert!(db.checkout_tendered(&staff,&saved,Payment::Cash,None,Some(key)).is_err());
         assert_eq!(db.receipts(&staff).unwrap().len(),1);
