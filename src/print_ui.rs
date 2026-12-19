@@ -54,34 +54,35 @@ pub fn settings(db:Stored<Orders>,s:Stored<Session>)->AnyElement{
 }
 
 #[derive(Clone, Copy)]
-pub struct PrintState { pub busy:Signal<bool>, pub message:Signal<String>, feedback:Stored<Option<Spawned<()>>> }
+pub struct PrintState { pub busy:Signal<bool>, pub message:Signal<String>, feedback:Stored<Option<Spawned<()>>>, owner:Owner }
 
 impl PrintState {
-    pub fn new()->Self { Self {busy:signal(false),message:signal(String::new()),feedback:stored(None)} }
+    pub fn new()->Self { Self {busy:signal(false),message:signal(String::new()),feedback:stored(None),owner:Owner::current()} }
 
     pub fn send(self, db:Stored<Orders>, s:Stored<Session>, slip:Slip) {
         if self.busy.get(){return;}
         let target=match db.with(|d|d.printer(&s.get())) {
             Ok(p)=>p,Err(e)=>{self.message.set(e);return;}
         };
+        let Some(address)=target else {
+            // Simulation exercises the same raster encoder without I/O or navigating.
+            let _mock_job=slip.escpos();
+            self.message.set(if slip.title=="PHIẾU TẠM TÍNH" {"Đã in mô phỏng phiếu tạm tính."}
+                else {"Đã in mô phỏng phiếu đã thanh toán."}.into());
+            return;
+        };
         self.busy.set(true);
-        self.message.set(if target.is_some(){"Đang gửi tới máy in…"}else{"Đang in mô phỏng…"}.into());
-        // Dispatch before awaiting UI feedback; dropping the screen cannot cancel the TCP job.
-        let job=blocking(move|| {
-                let data=slip.escpos();
-                if let Some(address)=target {
-                    printing::transmit(address,&data)?;
-                    Ok("Đã gửi lệnh. Kiểm tra bản in tại máy.")
-                } else if slip.title=="PHIẾU TẠM TÍNH" {
-                    Ok("Đã in mô phỏng phiếu tạm tính.")
-                } else { Ok("Đã in mô phỏng phiếu đã thanh toán.") }
-        });
+        self.message.set("Đang gửi tới máy in…".into());
+        let job=blocking(move||printing::transmit(address,&slip.escpos()));
         let (message,busy)=(self.message,self.busy);
-        let feedback=spawn(async move {
-            message.set(match job.await {Ok(Ok(msg))=>msg.into(),Ok(Err(e))=>e,
-                Err(_)=>"Không thể tạo lệnh in.".into()});
+        // Keep UI feedback under the POS, not under the button or its reactively replaced section.
+        let feedback=self.owner.run(||spawn(async move {
+            message.set(match job.await {
+                Ok(Ok(()))=>"Đã gửi lệnh. Kiểm tra bản in tại máy.".into(),
+                Ok(Err(e))=>e,Err(_)=>"Không thể tạo lệnh in.".into(),
+            });
             busy.set(false);
-        });
+        }));
         self.feedback.replace(Some(feedback));
     }
 }
