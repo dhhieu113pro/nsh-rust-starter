@@ -15,7 +15,7 @@ fn main() -> impl std::process::Termination {
     platform::run_app(
         platform::AppSource::Rust(platform::Root::of::<nsh_app_nsh_rust_starter::App>()),
         platform::AppOptions {
-            title: "nsh-rust-starter".to_owned(),
+            title: "Sổ Đơn".to_owned(),
             #[cfg(any(target_os = "linux", target_os = "windows"))]
             app_id: "dev.vieai.nshstarter".to_owned(),
             size: (480, 640),

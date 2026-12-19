@@ -1,23 +1,24 @@
-# NSH Rust Starter
-Mẫu thử [Native Shell](https://github.com/longbridge/nsh) 0.10.1, riêng với Vie-app. Một màn hình Rust dùng nút của NSH để kiểm tra thao tác bấm và cập nhật giao diện. TSX chỉ dùng để kiểm thử, không phải UI của app.
+# Sổ Đơn · Native Shell + Rust
 
-## Chạy và kiểm thử
-Cài [Rust](https://rustup.rs/) và [NSH CLI](https://nsh.dev/docs/installation/) cùng phiên bản với các thư viện NSH trong Cargo.toml. Chạy các lệnh dưới đây tại thư mục repo:
+Ứng dụng thử quản lý đơn hàng, lấy cảm hứng từ hệ thống quản lý order của Bàn Cờ Số. UI viết bằng Rust với Native Shell; dữ liệu lưu bằng SQLite trên thiết bị, không gửi lên máy chủ. Repo này không thay đổi Vie-app.
+
+- Tạo và sửa đơn một mặt hàng, kiểm tra số lượng và đơn giá.
+- Tự tính thành tiền bằng số nguyên VND.
+- Đổi trạng thái, lọc đơn theo trạng thái và mở lại dữ liệu đã lưu.
+- Chưa có tài khoản, phân quyền thật, đồng bộ, xuất báo cáo hay kết nối Google Sheets. Không dùng dữ liệu khách thật để thử bản demo.
+
+## Chạy thử
+
+Cài Rust và [NSH CLI 0.10.1](https://nsh.dev/docs/installation/), sau đó chạy tại thư mục repo:
 
 ```sh
-nsh --version
+cargo test --locked --lib
 nsh test
+nsh package --target windows --run
+nsh package --target android --run
+nsh package --target ios-simulator --run
 ```
 
-Bài test mở màn hình, kiểm tra Count: 0, bấm Tap hai lần và xác nhận Count: 2. Nếu muốn chạy trực tiếp bằng Cargo trên desktop, dùng `cargo run --features desktop` (cần thư viện của hệ điều hành). Mặc định đây là test không cần mở cửa sổ (headless), không thay thế test cài và chạy trên thiết bị.
+Chạy lệnh đóng gói phù hợp với máy. Windows cần Visual Studio Build Tools C++; Android cần JDK, SDK, NDK; iOS Simulator cần macOS và Xcode. Bản cài lên iPhone thật cần chữ ký và provisioning profile. Đây là bản thử, chưa đưa lên store. Bản dùng SQLite native này không nhắm đến web/WASM.
 
-## Đóng gói và chạy
-| Nền tảng | Lệnh | Điều kiện |
-|---|---|---|
-| Windows | `nsh package --target windows --run` | Windows, Visual Studio Build Tools với C++ |
-| Android | `nsh package --target android --run` | JDK, Android SDK + NDK và máy/giả lập hiện trong adb |
-| iOS | `nsh package --target ios-simulator --run` | Mac có Xcode và iOS Simulator |
-
-Trên mỗi nền tảng: mở app → bấm Tap hai lần → xác nhận Count: 2 → đóng và mở lại để xác nhận Count: 0. Đây là app thử, chưa lưu bộ đếm. Bản iPhone thật cần chữ ký và provisioning profile. Android APK thử nghiệm không phải bản Google Play. Xem [hướng dẫn đóng gói](https://nsh.dev/docs/packaging/).
-
-GitHub Actions chạy kiểm thử headless và tạo gói Windows, Android và iOS Simulator. Tải gói ở mục Artifacts của từng run thành công; không phát hành lên store.
+Test thủ công: tạo đơn 2 × 35.000 đ → thấy 70.000 đ → sửa số lượng thành 3 và chọn Đã giao → thấy 105.000 đ → đóng/mở lại → xác nhận đơn vẫn còn. Unit test SQLite mở lại file thật; UI test headless không thay thế test trên máy.
