@@ -43,7 +43,7 @@ impl Options {
     }
 }
 
-#[derive(Clone, Debug)]
+#[derive(Clone, Debug, PartialEq, Eq)]
 pub struct CartLine { pub item: usize, pub count: u8, pub options: Options }
 
 impl CartLine {
