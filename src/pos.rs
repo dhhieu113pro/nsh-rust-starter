@@ -1,8 +1,8 @@
 use nsh_base::{button,input};
 use nsh_core::prelude::*;
-use crate::menu::{drink_art,folded,Category,MENU};
+use crate::menu::{drink_art,folded,Category};
 use crate::orders::{dong,Orders,Payment};
-use crate::customize::{CartLine,Options,LEVELS,SIZES,TOPPINGS};
+use crate::customize::{CartLine,Options,LEVELS,SIZES};
 use crate::auth::{Role,Session};
 use crate::printing::Slip;
 
@@ -23,7 +23,7 @@ fn cta(t:impl Into<SharedString>, bg:u32, fg:u32, f:impl Fn()+'static)->impl Int
 }
 
 fn details(cart:&[CartLine])->(u32,i64) {
-    cart.iter().fold((0,0),|(n,total),l|(n+u32::from(l.count),total+l.options.price(l.item)*i64::from(l.count)))
+    cart.iter().fold((0,0),|(n,total),l|(n+u32::from(l.count),total+l.options.price(&l.item)*i64::from(l.count)))
 }
 fn chip(id:impl AsRef<str>, title:impl Into<SharedString>, selected:bool, f:impl Fn()+'static)->impl IntoElement {
     button().test_id(id.as_ref()).min_h(px(44.)).px(px(12.)).py(px(9.)).rounded(px(11.))
@@ -32,6 +32,10 @@ fn chip(id:impl AsRef<str>, title:impl Into<SharedString>, selected:bool, f:impl
 }
 
 pub fn front(db:Stored<Orders>, session:Stored<Session>, logout:impl Fn()+Copy+'static, manager_home:impl Fn()+Copy+'static)->AnyElement {
+    let products=match db.with(|d|d.products(&session.get())) {
+        Ok(rows)=>stored(rows.into_iter().filter(|p|p.active).collect::<Vec<_>>()),
+        Err(e)=>return view().p_safe_area().p(px(18.)).child(label(e,15.,TEXT)).child(cta("Quay lại",WHITE,NAVY,logout)).into_element(),
+    };
     let basket=signal(Vec::<CartLine>::new()); let search=signal(String::new());
     let category=signal(None::<Category>); let archive=signal(false);
     let review=signal(false); let payment=signal(Payment::Cash);
@@ -65,10 +69,11 @@ pub fn front(db:Stored<Orders>, session:Stored<Session>, logout:impl Fn()+Copy+'
     };
     let add=move |item:usize, options:Options| {
         let mut accepted=true;
+        let product=products.with(|rows|rows[item].clone());
         basket.update(|b| {
-            if let Some(l)=b.iter_mut().find(|l|l.item==item&&l.options==options) {
+            if let Some(l)=b.iter_mut().find(|l|l.item.code==product.code&&l.options==options) {
                 if l.count==99 { accepted=false; } else { l.count+=1; }
-            } else if b.len()<100 { b.push(CartLine {item,count:1,options}); } else { accepted=false; }
+            } else if b.len()<100 { b.push(CartLine {item:product,count:1,options}); } else { accepted=false; }
         });
         notice.set(if accepted {String::new()}else{"Đã đạt giới hạn số lượng trong giỏ.".into()});
         accepted
@@ -87,7 +92,7 @@ pub fn front(db:Stored<Orders>, session:Stored<Session>, logout:impl Fn()+Copy+'
             .child(dynamic(move || if let Some(slip)=print.get() {
                 crate::print_ui::preview(print,slip)
             } else if let Some((item,existing))=edit.get() {
-                let d=MENU[item];
+                let d=products.with(|rows|rows[item].clone());
                 let opts=draft.get();
                 let pct=move |field:&'static str,value:u8|
                     view().flex_row().gap(px(7.)).child(LEVELS.into_iter().map(move|level|
@@ -95,25 +100,25 @@ pub fn front(db:Stored<Orders>, session:Stored<Session>, logout:impl Fn()+Copy+'
                             draft.update(|o|if field=="sugar"{o.sugar=level}else{o.ice=level}))));
                 view().flex_1().min_h(px(0.)).gap(px(8.))
                     .child(view().flex_row().justify_between().items_center()
-                        .child(strong(d.name,20.,TEXT)).child(cta("Hủy",WHITE,NAVY,move||{edit.set(None);fault.set(String::new());})))
+                        .child(strong(d.name.clone(),20.,TEXT)).child(cta("Hủy",WHITE,NAVY,move||{edit.set(None);fault.set(String::new());})))
                     .child(scroll().flex_1().child(view().gap(px(9.)).p(px(12.)).rounded(px(14.)).bg(rgb(WHITE))
                         .child(strong("Kích cỡ",14.,TEXT))
-                        .child(view().flex_row().gap(px(7.)).child(SIZES.into_iter().enumerate().map(|(i,(size,price))|
-                            chip(format!("size-{size}"),if price==0{size.to_string()}else{format!("{size} +{}",dong(price))},
+                        .child(view().flex_row().gap(px(7.)).child(SIZES.into_iter().enumerate().map(|(i,size)|
+                            chip(format!("size-{size}"),format!("{size} · {}",dong(d.prices[i])),
                                 opts.size==i,move||draft.update(|o|o.size=i)))))
                         .child((d.category!=Category::Food).then(||view().gap(px(6.)).child(strong("Đường",14.,TEXT)).child(pct("sugar",opts.sugar))
                             .child(strong("Đá",14.,TEXT)).child(pct("ice",opts.ice))))
                         .child(strong("Topping (tùy chọn)",14.,TEXT))
-                        .child(view().flex_row().flex_wrap().gap(px(7.)).child(TOPPINGS.iter().enumerate()
-                            .filter(|(i,_)|Options::allowed(item)&(1<<i)!=0).map(|(i,(name,price))|
-                                chip(format!("topping-{i}"),format!("{name} +{}",dong(*price)),opts.toppings&(1<<i)!=0,
-                                    move||draft.update(|o|o.toppings^=1<<i)))))
+                        .child(view().flex_row().flex_wrap().gap(px(7.)).child(d.toppings.iter()
+                            .filter(|t|d.mask()&(1_i64<<t.id)!=0).map(|t| { let i=t.id;
+                                chip(format!("topping-{i}"),format!("{} +{}",t.name,dong(t.price)),opts.toppings&(1_i64<<i)!=0,
+                                    move||draft.update(|o|o.toppings^=1_i64<<i)) })))
                         .child(strong("Ghi chú của khách",14.,TEXT))
                         .child(input().test_id("customer-note").value(move||note.get()).on_change(move|s:&str|note.set(s.chars().take(200).collect()))
                             .placeholder("Ví dụ: Để riêng topping").min_h(px(44.)).rounded(px(10.)).px(px(10.))
                             .bg(rgb(BG)).text_color(rgb(TEXT)).placeholder_color(rgb(MUTED)))))
                     .child(when(move||!fault.get().is_empty(),move||label(fault.get(),13.,0xb42a29)))
-                    .child(chip("save-options",format!("{} · {}",if existing.is_some(){"Lưu tùy chọn"}else{"Thêm vào giỏ"},dong(opts.price(item))),
+                    .child(chip("save-options",format!("{} · {}",if existing.is_some(){"Lưu tùy chọn"}else{"Thêm vào giỏ"},dong(opts.price(&d))),
                         true,move||{
                             let mut options=draft.get();
                             options.note=note.get().trim().to_owned();
@@ -137,7 +142,7 @@ pub fn front(db:Stored<Orders>, session:Stored<Session>, logout:impl Fn()+Copy+'
                                 .child(label(l.details(),14.,TEXT))
                                 .child(view().flex_row().items_center().gap(px(5.))
                                     .child(chip(format!("edit-line-{i}"),"Sửa tùy chọn",false,move||
-                                        {note.set(editable.options.note.clone());draft.set(editable.options.clone());edit.set(Some((editable.item,Some(i))));}))
+                                        {note.set(editable.options.note.clone());draft.set(editable.options.clone());if let Some(item)=products.with(|rows|rows.iter().position(|p|p.code==editable.item.code)){edit.set(Some((item,Some(i))));}}))
                                     .child(cta("−",BG,NAVY,move || basket.update(|b| {
                                         if b[i].count==1 { b.remove(i); } else { b[i].count-=1; }
                                     })))
@@ -169,8 +174,8 @@ pub fn front(db:Stored<Orders>, session:Stored<Session>, logout:impl Fn()+Copy+'
                     .child(input().test_id("menu-search").value(move ||search.get()).on_change(move |s:&str|search.set(s.to_owned()))
                         .placeholder("Tìm món, mã món…").min_h(px(42.)).px(px(13.)).text_size(px(15.)).rounded(px(12.))
                         .text_color(rgb(TEXT)).placeholder_color(rgb(MUTED)).bg(rgb(WHITE)))
-                    .child(view().flex_row().flex_wrap().gap(px(5.)).child([(None,"Tất cả · 10"),(Some(Category::Coffee),"Cà phê"),(Some(Category::Tea),"Trà trái cây"),(Some(Category::Blend),"Đá xay"),(Some(Category::Food),"Món ăn")].into_iter().map(|(c,t)| {
-                        cta(t,if c==category.get(){GOLD}else{WHITE},NAVY,move ||category.set(c))
+                    .child(view().flex_row().flex_wrap().gap(px(5.)).child([(None,"Tất cả"),(Some(Category::Coffee),"Cà phê"),(Some(Category::Tea),"Trà trái cây"),(Some(Category::Blend),"Đá xay"),(Some(Category::Food),"Món ăn")].into_iter().map(|(c,t)| {
+                        cta(if c.is_none(){format!("{t} · {}",products.with(|r|r.len()))}else{t.to_string()},if c==category.get(){GOLD}else{WHITE},NAVY,move ||category.set(c))
                     })))
                     .child(when(move || !notice.get().is_empty(),move ||
                         view().rounded(px(10.)).p(px(9.)).bg(rgb(ACTIVE)).child(strong(notice.get(),13.,GREEN))))
@@ -180,29 +185,29 @@ pub fn front(db:Stored<Orders>, session:Stored<Session>, logout:impl Fn()+Copy+'
                             .child(chip("open-paid-bill","Xem hóa đơn",false,move||paid(id,true))))))
                     .child(scroll().flex_1().child(dynamic(move ||{
                         let q=folded(search.get().trim()); let c=category.get(); let selected=basket.get();
-                        let matches=MENU.iter().copied().enumerate().filter(|(_,d)|
-                            c.is_none_or(|category|category==d.category) && (q.is_empty() || folded(d.name).contains(&q)||folded(d.code).contains(&q))
+                        let matches=products.with(|rows|rows.clone()).into_iter().enumerate().filter(|(_,d)|
+                            c.is_none_or(|category|category==d.category) && (q.is_empty() || folded(&d.name).contains(&q)||folded(&d.code).contains(&q))
                         ).collect::<Vec<_>>();
                         if matches.is_empty() {return view().p(px(18.)).child(label("Không tìm thấy món.",14.,MUTED)).into_element();}
                         let small=compact();
                         view().grid().grid_cols(3).gap(px(if small {6.}else{11.})).p(px(2.))
                             .child(matches.into_iter().map(|(i,d)|{
-                                let n:u32=selected.iter().filter(|l|l.item==i).map(|l|u32::from(l.count)).sum();
+                                let n:u32=selected.iter().filter(|l|l.item.code==d.code).map(|l|u32::from(l.count)).sum();
                                 view().min_w(px(0.)).gap(px(5.)).p(px(if small {6.}else{10.})).rounded(px(15.))
                                     .bg(rgb(if n>0{ACTIVE}else{WHITE})).border(px(1.)).border_color(rgb(if n>0{0x33a878}else{0xe1ebf4}))
                                     .shadow_xs()
                                     .child(view().w_full().h(px(if small {76.}else{112.})).items_center().justify_center()
-                                        .child(svg(drink_art(d)).w_full().h(px(if small {76.}else{112.})).object_fit(ResizeMode::Contain)))
+                                        .child(svg(drink_art(d.art())).w_full().h(px(if small {76.}else{112.})).object_fit(ResizeMode::Contain)))
 
                                     .child(button().test_id(&format!("options-{}",d.code)).accessibility_label(Some(format!("Tùy chọn {}",d.name).into()))
                                         .min_h(px(44.)).rounded(px(8.)).bg(rgb(BG)).px(px(4.)).on_press(move || {
                                             note.set(String::new());draft.set(Options::default());edit.set(Some((i,None)));
-                                        }).child(view().gap(px(2.)).child(strong(d.name,if small{12.}else{15.},TEXT))
+                                        }).child(view().gap(px(2.)).child(strong(d.name.clone(),if small{12.}else{15.},TEXT))
                                             .child(label("Tùy chọn",10.,BLUE))))
                                     .child(view().flex_row().flex_wrap().items_center().justify_between().gap(px(4.))
-                                        .child(view().gap(px(2.)).child(strong(dong(d.price),if small{11.}else{14.},GREEN))
+                                        .child(view().gap(px(2.)).child(strong(dong(d.prices[1]),if small{11.}else{14.},GREEN))
                                             .child(when(move || n>0,move ||label(format!("Đã chọn {n}"),10.,GREEN))))
-                                        .child(button().test_id(d.code).accessibility_label(Some(format!("Thêm {}",d.name).into()))
+                                        .child(button().test_id(&d.code).accessibility_label(Some(format!("Thêm {}",d.name).into()))
                                             .w(px(36.)).h(px(36.)).rounded(px(10.)).items_center().justify_center().bg(rgb(BLUE))
                                             .active(|s|s.opacity(0.75)).on_press(move||{add(i,Options::default());}).child(strong("+",20.,WHITE))))
                             })).into_element()

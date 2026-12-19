@@ -165,7 +165,7 @@ mod tests {
         let accountant=db.create_account(&manager,"Minh",Role::Accountant,"538271").unwrap();
         let staff=db.login(staff.id,staff.role,"283624").unwrap();
         let accountant=db.login(accountant.id,accountant.role,"538271").unwrap();
-        let item=CartLine {item:1,count:1,options:Options { note:"Để riêng topping".into(),..Options::default() }};
+        let item=CartLine {item:crate::catalog::sample(1),count:1,options:Options { note:"Để riêng topping".into(),..Options::default() }};
         let name="Quán Trà Mây";
         let phone="0000000000";
         assert!(db.set_shop(&staff,name,phone).is_err());

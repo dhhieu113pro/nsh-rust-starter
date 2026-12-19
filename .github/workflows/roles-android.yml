@@ -1,7 +1,7 @@
 name: Android 3-role test and recording
 on:
   push:
-    branches: [feature/roles-android, feature/menu-options, feature/receipt-printing]
+    branches: [feature/roles-android, feature/menu-options, feature/receipt-printing, feature/menu-admin]
   workflow_dispatch:
 
 permissions:
@@ -27,6 +27,7 @@ jobs:
         run: |
           cargo test --locked --lib
           nsh test App.test.tsx
+          if [[ "$GITHUB_REF_NAME" == "feature/menu-admin" ]]; then nsh test Catalog.test.tsx; fi
       - name: Android NDK and emulator acceleration
         run: |
           sdk="${ANDROID_HOME:-${ANDROID_SDK_ROOT:-/usr/local/lib/android/sdk}}"
@@ -53,10 +54,12 @@ jobs:
           disable-animations: true
           emulator-boot-timeout: 900
           script: bash scripts/record-android-roles.sh
+        env:
+          RECORD_CATALOG: ${{ github.ref_name == 'feature/menu-admin' }}
       - uses: actions/upload-artifact@v4
         if: always()
         with:
-          name: so-don-android-3-roles
+          name: ${{ github.ref_name == 'feature/menu-admin' && 'so-don-android-menu-admin' || 'so-don-android-3-roles' }}
           path: test-recordings/
           if-no-files-found: ignore
           retention-days: 7

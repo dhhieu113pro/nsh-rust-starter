@@ -5,10 +5,18 @@ mkdir -p "$out"
 device="${ANDROID_SERIAL:-$(adb devices | awk '$2=="device"{print $1;exit}')}"
 test -n "$device"
 a=(adb -s "$device")
-remote=/sdcard/so-don-three-roles.mp4
+test_file=AndroidRecord.test.tsx
+video=So-Don-Android-3-vai-tro.mp4
+stages=(03e-prebill-printed 04c-paid-printed 09-manager-reconcile 08-accountant-readonly)
+if [[ "${RECORD_CATALOG:-}" == true ]]; then
+  test_file=AndroidCatalogRecord.test.tsx
+  video=So-Don-Android-Quan-ly-thuc-don.mp4
+  stages=(01-catalog 02-toppings 03-preview 04-edited 05-staff-options 06-paid-bill 07-hidden-topping 08-original-receipt)
+fi
+remote=/sdcard/so-don-test.mp4
 "${a[@]}" shell rm -f "$remote"
 "${a[@]}" shell settings put system show_touches 1
-nsh test AndroidRecord.test.tsx --target android --device "$device" >"$out/android-role-test.log" 2>&1 &
+nsh test "$test_file" --target android --device "$device" >"$out/android-role-test.log" 2>&1 &
 test_pid=$!
 rec=
 cleanup() {
@@ -26,11 +34,8 @@ cleanup
 rec=
 tail -120 "$out/android-role-test.log"
 [[ "$result" == "0" ]]
-test -s "$out/03e-prebill-printed.png"
-test -s "$out/04c-paid-printed.png"
-test -s "$out/09-manager-reconcile.png"
-test -s "$out/08-accountant-readonly.png"
-"${a[@]}" pull "$remote" "$out/So-Don-Android-3-vai-tro.mp4"
-ffprobe -v error -select_streams v:0 -show_entries stream=width,height:format=duration -of json "$out/So-Don-Android-3-vai-tro.mp4" >"$out/video.json"
+for stage in "${stages[@]}"; do test -s "$out/$stage.png"; done
+"${a[@]}" pull "$remote" "$out/$video"
+ffprobe -v error -select_streams v:0 -show_entries stream=width,height:format=duration -of json "$out/$video" >"$out/video.json"
 jq -e '(.format.duration|tonumber)>9 and .streams[0].width>=300' "$out/video.json"
-ffmpeg -v error -i "$out/So-Don-Android-3-vai-tro.mp4" -f null -
+ffmpeg -v error -i "$out/$video" -f null -

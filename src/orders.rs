@@ -1,5 +1,5 @@
 use crate::customize::{CartLine, Options, SIZES};
-use crate::menu::{Category, MENU};
+use crate::{catalog::{self,Product,Topping},menu::Category};
 use crate::auth::{self,Account,Role,Session};
 use std::path::Path;
 use rusqlite::{params, Connection, OptionalExtension};
@@ -52,7 +52,7 @@ pub struct Orders(Connection);
 
 impl Orders {
     pub fn open(path: Option<&Path>) -> Result<Self, String> {
-        let conn = match path { Some(p) => Connection::open(p), None => Connection::open_in_memory() }.map_err(|e| e.to_string())?;
+        let mut conn = match path { Some(p) => Connection::open(p), None => Connection::open_in_memory() }.map_err(|e| e.to_string())?;
         conn.execute_batch(
             "CREATE TABLE IF NOT EXISTS orders (
               id INTEGER PRIMARY KEY AUTOINCREMENT,
@@ -108,6 +108,7 @@ impl Orders {
             PRAGMA foreign_keys=ON;",
         ).map_err(|e| e.to_string())?;
         auth::schema(&conn)?;
+        catalog::schema(&mut conn)?;
         Ok(Self(conn))
     }
 
@@ -135,6 +136,25 @@ impl Orders {
             self.0.execute("INSERT INTO orders(customer,item,quantity,unit_price) VALUES(?1,?2,?3,?4)", params![customer,item,q,p]).map_err(|e| e.to_string())?;
             Ok(self.0.last_insert_rowid())
         }
+    }
+
+    pub fn products(&self,s:&Session)->Result<Vec<Product>,String>{
+        auth::check(&self.0,s,&[Role::Manager,Role::Staff])?;
+        let mut rows=catalog::products(&self.0)?;
+        if s.role()!=Role::Manager {rows.retain(|p|p.active);}
+        Ok(rows)
+    }
+    pub fn catalog_toppings(&self,s:&Session)->Result<Vec<Topping>,String>{
+        auth::check(&self.0,s,&[Role::Manager])?;
+        catalog::toppings(&self.0)
+    }
+    pub fn save_product(&self,s:&Session,edit:bool,product:&Product)->Result<(),String>{
+        auth::check(&self.0,s,&[Role::Manager])?;
+        catalog::save_product(&self.0,edit,product)
+    }
+    pub fn save_topping(&self,s:&Session,id:Option<u32>,name:&str,price:i64,active:bool)->Result<(),String>{
+        auth::check(&self.0,s,&[Role::Manager])?;
+        catalog::save_topping(&self.0,id,name,price,active)
     }
 
     pub fn accounts(&self)->Result<Vec<Account>,String>{auth::accounts(&self.0)}
@@ -233,11 +253,23 @@ impl Orders {
 
     pub fn checkout_custom_as(&mut self,s:&Session,cart:&[CartLine],payment:Payment)->Result<i64,String>{
         auth::check(&self.0,s,&[Role::Manager,Role::Staff])?;
-        if cart.len()>100 || cart.iter().any(|l|l.item>=MENU.len() || !l.options.valid(l.item)) {
+        if cart.len()>100 || cart.iter().any(|l|!l.options.valid(&l.item)) {
             return Err("Tùy chọn món không hợp lệ.".into());
         }
-        let lines=cart.iter().map(|l| SaleLine {code:MENU[l.item].code,name:MENU[l.item].name,
-            quantity:i64::from(l.count),price:l.options.price(l.item)}).collect::<Vec<_>>();
+        let current=catalog::products(&self.0)?;
+        for line in cart {
+            let Some(now)=current.iter().find(|p|p.code==line.item.code) else {
+                return Err("Món không còn bán. Hãy tải lại thực đơn.".into());
+            };
+            if !line.options.valid(now) || now.name!=line.item.name || now.category!=line.item.category
+                || line.options.price(now)!=line.options.price(&line.item)
+                || line.options.description(now)!=line.options.description(&line.item)
+            {
+                return Err("Thực đơn đã thay đổi. Mở lại quầy và chọn món lại.".into());
+            }
+        }
+        let lines=cart.iter().map(|l| SaleLine {code:&l.item.code,name:&l.item.name,
+            quantity:i64::from(l.count),price:l.options.price(&l.item)}).collect::<Vec<_>>();
         self.checkout_impl(&lines,payment,Some(s),Some(cart))
     }
 
@@ -272,9 +304,9 @@ impl Orders {
                 VALUES(?1,?2,?3,?4,?5,?6,?7,?8,?9,?10,?11,?12)").map_err(|e|e.to_string())?;
             for (i,(line, cart)) in lines.iter().zip(cart).enumerate() {
                 let opts:&Options=&cart.options;
-                let drink=MENU[cart.item].category!=Category::Food;
-                insert.execute(params![id,i as i64,line.code,line.name,line.quantity,line.price,SIZES[opts.size].0,
-                    drink.then_some(opts.sugar),drink.then_some(opts.ice),opts.toppings,opts.description(cart.item),opts.note.trim()])
+                let drink=cart.item.category!=Category::Food;
+                insert.execute(params![id,i as i64,line.code,line.name,line.quantity,line.price,SIZES[opts.size],
+                    drink.then_some(opts.sugar),drink.then_some(opts.ice),opts.toppings,opts.description(&cart.item),opts.note.trim()])
                     .map_err(|e|e.to_string())?;
             }
         } else {
@@ -332,6 +364,45 @@ mod tests {
     fn fixture() -> Draft {
         Draft { customer: "Khách thử".into(), item: "Trà đào".into(), quantity: "2".into(), unit_price: "35000".into() }
     }
+    #[test]
+    fn catalog_is_manager_only_and_receipt_is_a_snapshot() {
+        let tmp=tempfile::tempdir().unwrap();
+        let path=tmp.path().join("catalog.sqlite");
+        let mut db=Orders::open(Some(&path)).unwrap();
+        let manager=db.initialize("Quản lý","193527").unwrap();
+        let user=db.create_account(&manager,"Lan",Role::Staff,"283624").unwrap();
+        let staff=db.login(user.id,Role::Staff,"283624").unwrap();
+        let user=db.create_account(&manager,"Minh",Role::Accountant,"538271").unwrap();
+        let accountant=db.login(user.id,Role::Accountant,"538271").unwrap();
+        assert!(db.catalog_toppings(&staff).is_err());
+        assert!(db.products(&accountant).is_err());
+        assert!(db.save_topping(&staff,None,"Thạch lá dứa",6000,true).is_err());
+        db.save_topping(&manager,None,"Thạch lá dứa",6000,true).unwrap();
+        assert!(db.save_topping(&manager,None,"thach la dua",6000,true).is_err());
+        let mut product=Product{code:"TR99".into(),name:"Trà sen lá dứa".into(),category:Category::Tea,
+            prices:[24_000,29_000,37_000],active:true,assigned:1<<4,toppings:Vec::new()};
+        assert!(db.save_product(&staff,false,&product).is_err());
+        db.save_product(&manager,false,&product).unwrap();
+        assert!(db.save_product(&manager,false,&product).is_err());
+        let ordered=db.products(&staff).unwrap().into_iter().find(|p|p.code=="TR99").unwrap();
+        let line=CartLine{item:ordered,count:1,options:Options{size:2,toppings:1<<4,..Options::default()}};
+        let id=db.checkout_custom_as(&staff,std::slice::from_ref(&line),Payment::Cash).unwrap();
+        db.save_topping(&manager,Some(4),"Thạch mới",8000,false).unwrap();
+        assert!(db.checkout_custom_as(&staff,&[line],Payment::Cash).is_err());
+        product.active=false;
+        db.save_product(&manager,true,&product).unwrap();
+        drop(db);
+        let db=Orders::open(Some(&path)).unwrap();
+        let manager=db.login(1,Role::Manager,"193527").unwrap();
+        let staff=db.login(staff.id(),Role::Staff,"283624").unwrap();
+        assert_eq!(db.products(&staff).unwrap().len(),10);
+        assert_eq!(db.products(&manager).unwrap().len(),11);
+        let bill=db.paid_receipt(&manager,id).unwrap();
+        assert_eq!(bill.total,43_000);
+        assert!(bill.detail_lines[0].contains("Thạch lá dứa"));
+        assert!(!bill.detail_lines[0].contains("Thạch mới"));
+    }
+
     #[test]
     fn create_edit_deliver_and_reopen_sqlite() {
         let dir = tempfile::tempdir().unwrap();
@@ -426,12 +497,12 @@ mod tests {
         let normal=Options::default();
         assert_eq!((normal.sugar,normal.ice,normal.size),(50,50,1));
         let custom=Options {size:2,sugar:30,ice:100,toppings:1,note:"Để riêng topping".into()};
-        let food=MENU.iter().position(|m|m.category==Category::Food).unwrap();
+        let food=crate::menu::MENU.iter().position(|m|m.category==Category::Food).unwrap();
         let food_opts=Options {toppings:8,note:"Không thêm hành".into(),..Options::default()};
-        let cart=[CartLine{item:1,count:1,options:normal},CartLine{item:1,count:1,options:custom},
-            CartLine{item:food,count:1,options:food_opts}];
+        let cart=[CartLine{item:catalog::sample(1),count:1,options:normal},CartLine{item:catalog::sample(1),count:1,options:custom},
+            CartLine{item:catalog::sample(food),count:1,options:food_opts}];
         let id=db.checkout_custom_as(&manager,&cart,Payment::Transfer).unwrap();
-        let bad=CartLine {item:food,count:1,options:Options{toppings:1,..Options::default()}};
+        let bad=CartLine {item:catalog::sample(food),count:1,options:Options{toppings:1,..Options::default()}};
         assert!(db.checkout_custom_as(&manager,&[bad],Payment::Cash).is_err());
         drop(db);
         let db=Orders::open(Some(&path)).unwrap();
@@ -456,7 +527,7 @@ mod tests {
         let cashier=db.create_account(&manager,"Lan",Role::Staff,"283624").unwrap();
         let staff=db.login(cashier.id,Role::Staff,"283624").unwrap();
         db.set_shop(&manager,"Quán Trà Mây","0000000000").unwrap();
-        let cart=[CartLine {item:1,count:1,options:Options::default()}];
+        let cart=[CartLine {item:catalog::sample(1),count:1,options:Options::default()}];
         let id=db.checkout_custom_as(&staff,&cart,Payment::Transfer).unwrap();
         db.0.execute("UPDATE pos_sales SET placed_at='2026-12-19 18:05:06' WHERE order_id=?1",[id]).unwrap();
         db.set_shop(&manager,"Tên cửa hàng mới","0000000001").unwrap();

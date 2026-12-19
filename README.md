@@ -2,7 +2,7 @@
 
 Ứng dụng thử quản lý đơn hàng, lấy cảm hứng từ hệ thống quản lý order của Bàn Cờ Số. UI viết bằng Rust với Native Shell; dữ liệu lưu bằng SQLite trên thiết bị, không gửi lên máy chủ. Repo này không thay đổi Vie-app.
 
-- Quầy bán hàng: lưới 9 món mẫu, tìm bằng tên/mã kể cả không dấu, lọc nhóm, giỏ nhiều món.
+- Quầy bán hàng: lưới 10 món mẫu, tìm bằng tên/mã kể cả không dấu, lọc nhóm, giỏ nhiều món.
 - Xác nhận đã nhận tiền mặt hoặc chuyển khoản; lưu giao dịch và giá từng món trong một transaction SQLite. Không kết nối ngân hàng hay tự xác minh QR.
 - Hóa đơn quầy đã thanh toán chỉ đọc lại; bản phân quyền không mở form sửa đơn cũ.
 - Tự tính thành tiền bằng số nguyên VND.
@@ -47,7 +47,7 @@ Gói Linux `.tar.gz` nằm trong `.nsh/out/`. Kiểm thử cửa sổ GTK trên 
 
 - Nút **+** thêm nhanh: size M, đường/đá 50% cho đồ uống, không topping.
 - Chạm tên món hoặc **Tùy chọn** để chọn size S/M/L, topping theo nhóm món và ghi chú của khách (tối đa 200 ký tự). Chỉ đồ uống có đường và đá (30%, 50%, 100%). Có thể sửa lựa chọn trong giỏ trước khi thu tiền.
-- Các cấu hình khác nhau của cùng một món được lưu riêng. Giá và ghi chú được lưu theo từng dòng trong SQLite; hóa đơn cũ vẫn đọc được. Size L và topping dùng giá mẫu của menu MVP, không phải bảng giá của cửa hàng.
+- Các cấu hình khác nhau của cùng một món được lưu riêng. Giá và ghi chú được lưu theo từng dòng trong SQLite; hóa đơn cũ vẫn đọc được. Giá khởi tạo là giá mẫu, quản lý có thể đổi trong Thực đơn.
 
 ### In theo yêu cầu của khách
 
@@ -57,3 +57,9 @@ Gói Linux `.tar.gz` nằm trong `.nsh/out/`. Kiểm thử cửa sổ GTK trên 
 - Phiếu thu SQLite không phải hóa đơn điện tử thuế. Khả năng gửi email/Zalo hoặc tích hợp phát hành hóa đơn điện tử không nằm trong bản này.
 
 - Quản lý → **Cửa hàng & máy in** đặt tên và số điện thoại cửa hàng. Phiếu hiển thị ngày giờ Việt Nam (GMT+7) và tên nhân viên. Với đơn đã lưu từ bản này, in lại giữ thông tin tại lúc thanh toán; đơn cũ không có thông tin cửa hàng gốc dùng thiết lập hiện tại.
+
+## Quản lý thực đơn
+
+- **Quản lý → Quản lý thực đơn** có hai tab: **Món** (tìm/lọc, thêm, sửa, giá S/M/L, xem trước) và **Topping** (tên, phụ thu và trạng thái). Chọn topping theo từng món. Mã món không đổi sau khi tạo; hình minh họa theo nhóm, chưa hỗ trợ ảnh tải lên.
+- Thay đổi lưu tại chỗ trong SQLite. Tạm ngừng bán sẽ ẩn khỏi quầy cho đơn mới, không làm đổi giá/tên trên các phiếu cũ. Chỉ Quản lý chỉnh sửa; Nhân viên bán hàng và Kế toán giữ nguyên quyền.
+- Chạy `nsh test Catalog.test.tsx` để kiểm tra hai cỡ màn hình. Nhánh thử nghiệm quay lại luồng trên Android emulator.

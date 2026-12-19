@@ -1,4 +1,6 @@
 mod auth;
+mod catalog;
+mod catalog_ui;
 mod customize;
 mod menu;
 mod orders;

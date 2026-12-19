@@ -101,7 +101,7 @@ fn login(db:Stored<Orders>,who:Signal<Option<Session>>)->AnyElement{
       }))))
 }
 #[derive(Clone,Copy,PartialEq,Eq)]
-enum Page{Home,Pos,Accounts,Reports,Printer}
+enum Page{Home,Pos,Accounts,Reports,Printer,Catalog}
 
 fn signed_in(db:Stored<Orders>,s:Session,who:Signal<Option<Session>>)->AnyElement{
     let role=s.role(); let state=stored(s);
@@ -112,11 +112,13 @@ fn signed_in(db:Stored<Orders>,s:Session,who:Signal<Option<Session>>)->AnyElemen
             let current=state.get();
             let details=match p {
                 Page::Accounts if role==Role::Manager=>admin(db,state),
+                Page::Catalog if role==Role::Manager=>crate::catalog_ui::screen(db,state),
                 Page::Printer if role==Role::Manager=>crate::print_ui::settings(db,state),
                 Page::Home if role==Role::Manager=>view().gap(px(8.))
                     .child(action("admin-accounts","Quản lý tài khoản",true,move||page.set(Page::Accounts)))
                     .child(action("manager-pos","Mở quầy bán hàng",false,move||page.set(Page::Pos)))
                     .child(action("manager-report","Xem đối soát",false,move||page.set(Page::Reports)))
+                    .child(action("manager-catalog","Quản lý thực đơn",true,move||page.set(Page::Catalog)))
                     .child(action("manager-printer","Cửa hàng & máy in",false,move||page.set(Page::Printer))).into_element(),
                 Page::Reports=>report(db,state,None),
                 _=>line("Tài khoản này không có quyền thực hiện.",14.,NAVY).into_element(),
