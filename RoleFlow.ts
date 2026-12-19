@@ -80,7 +80,8 @@ export async function roleFlow(app:App, stage:Stage=async()=>{}) {
       await press("direct-paid-bill");
       await app.waitFor("text:Đã in mô phỏng phiếu đã thanh toán.");
       expect(app.texts()).not.toContain("Xem trước · 58 mm");
-      has("Cà phê sữa đá");
+      has("Món ăn");
+      has("Xem hóa đơn");
       await stage("04c-paid-printed");
     }
     await app.press("Doanh thu ca");
