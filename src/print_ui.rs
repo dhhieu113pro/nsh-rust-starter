@@ -23,11 +23,21 @@ pub fn settings(db:Stored<Orders>,s:Stored<Session>)->AnyElement{
     let ip=signal(initial.map(|a|a.ip().to_string()).unwrap_or_default());
     let port=signal(initial.map(|a|a.port().to_string()).unwrap_or("9100".into()));
     let status=signal(msg);
+    let shop=db.with(|d|d.shop(&s.get())).unwrap_or_default();
+    let store_name=signal(shop.name);let phone=signal(shop.phone);
     let field=|id:&str, hint:&str,value:Signal<String>|
         input().test_id(id).placeholder(hint.to_string()).value(move||value.get())
             .on_change(move|v:&str|value.set(v.to_string())).min_h(px(44.)).px(px(10.)).rounded(px(10.))
             .bg(rgb(WHITE)).text_color(rgb(NAVY));
-    view().gap(px(9.)).child(label("Máy in hóa đơn · 58 mm",20.))
+    view().gap(px(9.)).child(label("Thông tin trên phiếu",20.))
+        .child(field("shop-name","Tên cửa hàng",store_name))
+        .child(field("shop-phone","Số điện thoại cửa hàng",phone))
+        .child(choice("shop-save","Lưu thông tin cửa hàng",true,move||{
+            status.set(match db.with(|d|d.set_shop(&s.get(),&store_name.get(),&phone.get())){
+                Ok(())=>"Đã lưu thông tin cửa hàng.".into(),Err(e)=>e});
+        }))
+        .child(text(move||status.get()).text_size(px(13.)))
+        .child(label("Máy in hóa đơn · 58 mm",20.))
         .child(label("Mặc định mô phỏng. Chỉ gửi khi nhân viên mở phiếu và bấm in. Không tự in lúc thanh toán.",13.))
         .child(label("Tùy chọn: máy in nhiệt ESC/POS trên cùng mạng Wi-Fi hoặc LAN.",13.))
         .child(field("printer-ip","Địa chỉ IP, ví dụ 192.168.1.100",ip))
@@ -40,56 +50,63 @@ pub fn settings(db:Stored<Orders>,s:Stored<Session>)->AnyElement{
             status.set(match db.with(|d|d.set_printer(&s.get(),None)){
                 Ok(())=>{ip.set(String::new());port.set("9100".into());"Đang dùng mô phỏng.".into()},Err(e)=>e});
         }))
-        .child(text(move||status.get()).text_size(px(13.))).into_element()
+        .into_element()
 }
 
-/// Separate preview/confirmation means opening a slip never causes output.
-pub fn preview(db:Stored<Orders>,s:Stored<Session>,selected:Signal<Option<Slip>>,slip:Slip)->AnyElement {
-    let printer=db.with(|d|d.printer(&s.get()));
-    let status=signal(String::new());let busy=signal(false);let simulated=signal(false);
+#[derive(Clone, Copy)]
+pub struct PrintState { pub busy:Signal<bool>, pub message:Signal<String>, feedback:Stored<Option<Spawned<()>>> }
+
+impl PrintState {
+    pub fn new()->Self { Self {busy:signal(false),message:signal(String::new()),feedback:stored(None)} }
+
+    pub fn send(self, db:Stored<Orders>, s:Stored<Session>, slip:Slip) {
+        if self.busy.get(){return;}
+        let target=match db.with(|d|d.printer(&s.get())) {
+            Ok(p)=>p,Err(e)=>{self.message.set(e);return;}
+        };
+        self.busy.set(true);
+        self.message.set(if target.is_some(){"Đang gửi tới máy in…"}else{"Đang in mô phỏng…"}.into());
+        // Dispatch before awaiting UI feedback; dropping the screen cannot cancel the TCP job.
+        let job=blocking(move|| {
+                let data=slip.escpos();
+                if let Some(address)=target {
+                    printing::transmit(address,&data)?;
+                    Ok("Đã gửi lệnh. Kiểm tra bản in tại máy.")
+                } else if slip.title=="PHIẾU TẠM TÍNH" {
+                    Ok("Đã in mô phỏng phiếu tạm tính.")
+                } else { Ok("Đã in mô phỏng phiếu đã thanh toán.") }
+        });
+        let (message,busy)=(self.message,self.busy);
+        let feedback=spawn(async move {
+            message.set(match job.await {Ok(Ok(msg))=>msg.into(),Ok(Err(e))=>e,
+                Err(_)=>"Không thể tạo lệnh in.".into()});
+            busy.set(false);
+        });
+        self.feedback.replace(Some(feedback));
+    }
+}
+
+/// Read-only preview. No command is sent by opening, changing or closing it.
+pub fn preview(selected:Signal<Option<Slip>>,slip:Slip)->AnyElement {
+    let raster=signal(false);
     let title=slip.title;
-    let printed=stored(slip.clone());
-    let paper=stored(slip.lines.clone());
-    let print_btn=match printer {
-        Ok(target)=>choice("confirm-print",if target.is_some(){"Gửi máy in LAN"}else{"In mô phỏng"},true,move||{
-            if busy.get(){return;}
-            if target.is_none(){
-                // Exercise exactly the same serializer as the LAN path.
-                let _bytes=slip.escpos();
-                simulated.set(true);
-                status.set("Đã in mô phỏng · không gửi máy in thật.".into());
-                return;
-            }
-            busy.set(true);
-            status.set("Đang gửi tới máy in…".into());
-            let content=slip.clone();
-            let target=target.unwrap();
-            let _job=spawn(async move {
-                let result=blocking(move||printing::transmit(target,&content.escpos())).await;
-                status.set(match result {Ok(Ok(()))=>"Đã gửi lệnh. Kiểm tra bản in tại máy.".into(),Ok(Err(e))=>e,
-                    Err(_)=>"Không thể gửi lệnh in.".into()});
-                busy.set(false);
-            });
-        }).into_element(),
-        Err(e)=>label(e,13.).into_element(),
-    };
+    let paper=stored(slip);
     view().flex_1().min_h(px(0.)).gap(px(8.)).bg(rgb(BG)).p(px(9.))
         .child(view().flex_row().justify_between().items_center().child(label(title,18.))
-            .child(button().test_id("close-print-preview").min_h(px(44.)).px(px(10.)).disabled(move||busy.get())
-                .child(label("Đóng",14.)).on_press(move||{selected.set(None);})))
-        .child(text(move||if simulated.get(){"Bản in mô phỏng · 58 mm"}else{"Xem trước · 58 mm"}).text_size(px(13.)))
-         .child(scroll().flex_1().child(dynamic(move||{
-            if simulated.get(){
+            .child(choice("close-print-preview","Đóng",false,move||selected.set(None))))
+        .child(text("Xem trước · 58 mm").text_size(px(13.)))
+        .child(scroll().flex_1().child(dynamic(move|| {
+            if raster.get(){
                 view().w(px(240.)).self_center().bg(rgb(WHITE)).shadow_sm().child(
-                    printed.with(|p|p.simulated_strips()).into_iter().map(|(markup,h)|
+                    paper.with(|p|p.simulated_strips()).into_iter().map(|(markup,h)|
                         svg(ImageSrc::svg_markup(&markup)).w(px(240.)).h(px(h as f32*0.625)).object_fit(ResizeMode::Contain)
                     )).into_element()
             } else {
                 view().w_full().max_w(px(250.)).self_center().p(px(12.)).gap(px(2.)).bg(rgb(WHITE)).shadow_sm().child(
-                    paper.get().into_iter().map(|line|text(if line.is_empty(){" ".into()}else{line})
+                    paper.with(|p|p.lines.clone()).into_iter().map(|l|text(if l.is_empty(){" ".into()}else{l})
                         .font_family("monospace").text_size(px(12.)).text_color(rgb(NAVY)))).into_element()
             }
         })))
-        .child(text(move||status.get()).text_size(px(13.)))
-        .child(print_btn).into_element()
+        .child(dynamic(move||choice("bitmap-preview",if raster.get(){"Xem chữ"}else{"Xem mẫu giấy in"},false,move||raster.set(!raster.get()))))
+        .into_element()
 }

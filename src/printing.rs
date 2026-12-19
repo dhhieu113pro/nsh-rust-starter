@@ -1,6 +1,6 @@
 use std::{collections::HashMap, io::Write, net::{Ipv4Addr, Shutdown, SocketAddrV4, TcpStream}, sync::OnceLock, time::Duration};
 
-use crate::{customize::CartLine, orders::{Receipt, dong}};
+use crate::{customize::CartLine, orders::{Receipt, Shop, dong}};
 
 const COLS: usize = 30;
 const WIDTH: usize = 384;
@@ -16,20 +16,24 @@ pub struct Slip {
 }
 
 impl Slip {
-    pub fn quote(cart: &[CartLine], staff: &str, total: i64) -> Self {
+    pub fn quote(cart: &[CartLine], staff: &str, total: i64, shop:&Shop, time:&str) -> Self {
         let lines = cart.iter().map(CartLine::details).collect::<Vec<_>>();
-        Self::build(None, staff, &lines, total, None)
+        Self::build(None, staff, &lines, total, None, shop, time)
     }
 
     pub fn receipt(receipt: &Receipt) -> Self {
         let lines = if receipt.detail_lines.is_empty() { vec![receipt.items.clone()] } else { receipt.detail_lines.clone() };
-        Self::build(Some(receipt.id), receipt.staff.as_deref().unwrap_or("Chưa gán nhân viên"), &lines, receipt.total, Some(receipt.payment.label()))
+        Self::build(Some(receipt.id), receipt.staff.as_deref().unwrap_or("Chưa gán nhân viên"), &lines, receipt.total, Some(receipt.payment.label()), &receipt.shop, &receipt.time)
     }
 
-    fn build(id: Option<i64>, staff: &str, entries: &[String], total: i64, payment: Option<&str>) -> Self {
+    fn build(id: Option<i64>, staff: &str, entries: &[String], total: i64, payment: Option<&str>, shop:&Shop, time:&str) -> Self {
         let paid = id.is_some();
         let title = if paid { "PHIẾU ĐÃ THANH TOÁN" } else { "PHIẾU TẠM TÍNH" };
-        let mut lines = vec!["SỔ ĐƠN · QUẦY CÀ PHÊ".to_string(), title.into()];
+        let mut lines = wrap(&shop.name);
+        lines.extend(wrap(&format!("ĐT: {}", if shop.phone.is_empty(){"Chưa cấu hình"}else{&shop.phone})));
+        lines.push(title.into());
+        lines.extend(wrap(&format!("Ngày giờ: {time}")));
+        lines.push("(GMT+7)".into());
         if let Some(id) = id { lines.push(format!("Mã đơn #{id:04}")); }
         else { lines.push("CHƯA THANH TOÁN".into()); }
         lines.extend(wrap(&format!("Nhân viên: {staff}")));
@@ -162,7 +166,13 @@ mod tests {
         let staff=db.login(staff.id,staff.role,"283624").unwrap();
         let accountant=db.login(accountant.id,accountant.role,"538271").unwrap();
         let item=CartLine {item:1,count:1,options:Options { note:"Để riêng topping".into(),..Options::default() }};
-        let quote=Slip::quote(std::slice::from_ref(&item),staff.name(),39_000);
+        let name="Quán Trà Mây";
+        let phone="0000000000";
+        assert!(db.set_shop(&staff,name,phone).is_err());
+        assert!(db.set_shop(&manager,name,"012abc345").is_err());
+        db.set_shop(&manager,name,phone).unwrap();
+        let (shop,ts)=db.quote_header(&staff).unwrap();
+        let quote=Slip::quote(std::slice::from_ref(&item),staff.name(),39_000,&shop,&ts);
         assert!(quote.lines.contains(&"CHƯA THANH TOÁN".into()));
         let bytes=quote.escpos();
         assert!(db.receipts(&manager).unwrap().is_empty());
@@ -171,7 +181,14 @@ mod tests {
         assert_ne!(glyphs()[&'Đ'],glyphs()[&'D']);
         let id=db.checkout_custom_as(&staff,&[item],Payment::Transfer).unwrap();
         assert!(db.paid_receipt(&accountant,id).is_err());
-        let bill=Slip::receipt(&db.paid_receipt(&staff,id).unwrap());
+        db.set_shop(&manager,"Quán mới","0000000001").unwrap();
+        let original=db.paid_receipt(&staff,id).unwrap();
+        assert_ne!(original.time,"Không rõ");
+        assert_eq!(original.time.len(),19);
+        let bill=Slip::receipt(&original);
+        assert!(bill.lines.contains(&name.into()));
+        assert!(bill.lines.contains(&format!("ĐT: {phone}")));
+        assert!(bill.lines.contains(&"Nhân viên: Lan".into()));
         assert!(bill.lines.contains(&"PHIẾU ĐÃ THANH TOÁN".into()));
         assert!(bill.lines.contains(&"Mã đơn #0001".into()));
         assert!(bill.lines.contains(&"Ghi chú: Để riêng topping".into()));
@@ -194,7 +211,7 @@ mod tests {
     fn manual_job_reaches_tcp_printer_double_as_complete_58mm_raster() {
         let test_printer=TcpListener::bind("127.0.0.1:0").unwrap();
         let std::net::SocketAddr::V4(addr)=test_printer.local_addr().unwrap() else {panic!()};
-        let job=Slip::quote(&[],"Phạm Hồng Đào",0).escpos();
+        let job=Slip::quote(&[],"Phạm Hồng Đào",0,&Shop::default(),"19/12/2026 10:51:00").escpos();
         transmit(addr,&job).unwrap();
         let mut bytes=Vec::new();
         let tcp=test_printer.accept().unwrap().0;

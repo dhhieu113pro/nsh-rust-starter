@@ -51,7 +51,9 @@ Gói Linux `.tar.gz` nằm trong `.nsh/out/`. Kiểm thử cửa sổ GTK trên 
 
 ### In theo yêu cầu của khách
 
-- Giỏ thanh toán → **In tạm tính** → xem phiếu 58 mm ghi **CHƯA THANH TOÁN**. Không tạo hóa đơn hoặc ghi doanh thu.
-- Xác nhận đã thu tiền → app lưu phiếu đã thanh toán. Chỉ khi khách yêu cầu, nhân viên mở **In hóa đơn** rồi xác nhận in. Có thể in lại từ doanh thu ca; kế toán chỉ đối soát.
-- Mặc định **In mô phỏng**: hiển thị bản in raster ngay trong app, không gửi dữ liệu. Nếu có máy in ESC/POS nhận TCP raster trên LAN, quản lý có thể lưu địa chỉ IPv4 nội bộ và cổng (gợi ý 9100). Kiểm tra khả năng in raster 384 điểm theo model; không tự dò máy, không tự retry, không mở ngăn kéo. App báo gửi lệnh, không thể xác nhận giấy đã ra.
+- Giỏ thanh toán → **In tạm tính** gửi lệnh ngay; **Xem tạm tính** chỉ mở xem phiếu 58 mm ghi **CHƯA THANH TOÁN**. Không tạo hóa đơn hoặc ghi doanh thu.
+- Xác nhận đã thu tiền → app lưu phiếu đã thanh toán. Chỉ khi khách yêu cầu, nhân viên bấm **In hóa đơn** để in ngay, không mở màn hình khác. **Xem hóa đơn** riêng, không gửi lệnh. Có thể in lại từ doanh thu ca; kế toán chỉ đối soát.
+- Mặc định **In mô phỏng**: tạo dữ liệu in và báo hoàn tất tại màn hình hiện tại, không gửi dữ liệu. Trong màn xem trước có tùy chọn xem ảnh bản in raster 58 mm từ cùng bộ dựng. Nếu có máy in ESC/POS nhận TCP raster trên LAN, quản lý có thể lưu địa chỉ IPv4 nội bộ và cổng (gợi ý 9100). Kiểm tra khả năng in raster 384 điểm theo model; không tự dò máy, không tự retry, không mở ngăn kéo. App báo gửi lệnh, không thể xác nhận giấy đã ra.
 - Phiếu thu SQLite không phải hóa đơn điện tử thuế. Khả năng gửi email/Zalo hoặc tích hợp phát hành hóa đơn điện tử không nằm trong bản này.
+
+- Quản lý → **Cửa hàng & máy in** đặt tên và số điện thoại cửa hàng. Phiếu hiển thị ngày giờ Việt Nam (GMT+7) và tên nhân viên. Với đơn đã lưu từ bản này, in lại giữ thông tin tại lúc thanh toán; đơn cũ không có thông tin cửa hàng gốc dùng thiết lập hiện tại.

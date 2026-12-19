@@ -117,7 +117,7 @@ fn signed_in(db:Stored<Orders>,s:Session,who:Signal<Option<Session>>)->AnyElemen
                     .child(action("admin-accounts","Quản lý tài khoản",true,move||page.set(Page::Accounts)))
                     .child(action("manager-pos","Mở quầy bán hàng",false,move||page.set(Page::Pos)))
                     .child(action("manager-report","Xem đối soát",false,move||page.set(Page::Reports)))
-                    .child(action("manager-printer","Máy in hóa đơn",false,move||page.set(Page::Printer))).into_element(),
+                    .child(action("manager-printer","Cửa hàng & máy in",false,move||page.set(Page::Printer))).into_element(),
                 Page::Reports=>report(db,state,None),
                 _=>line("Tài khoản này không có quyền thực hiện.",14.,NAVY).into_element(),
             };
@@ -151,7 +151,7 @@ fn admin(db:Stored<Orders>,session:Stored<Session>)->AnyElement{
      }))).into_element()
 }
 
-pub fn report(db:Stored<Orders>,session:Stored<Session>,print:Option<Signal<Option<crate::printing::Slip>>>)->AnyElement{
+pub fn report(db:Stored<Orders>,session:Stored<Session>,print:Option<(Signal<Option<crate::printing::Slip>>,crate::print_ui::PrintState)>)->AnyElement{
     let role=session.get().role();let refresh=signal(0_u32);
     dynamic(move||{
        let _=refresh.get();
@@ -174,7 +174,12 @@ pub fn report(db:Stored<Orders>,session:Stored<Session>,print:Option<Signal<Opti
                     .child(o.detail_lines.is_empty().then(||line(o.items,13.,NAVY)))
                     .child(o.detail_lines.into_iter().map(|item|line(item,13.,NAVY)))
                     .child(line(format!("{} · {}",o.payment.label(),o.staff.as_deref().unwrap_or("Chưa gán nhân viên")),12.,MUTED))
-                    .child(slip.zip(print).map(|(data,show)|action(&format!("reprint-{}",o.id),"In hóa đơn",false,move||show.set(Some(data.clone())))))
+                    .child(slip.zip(print).map(|(data,(show,printer))|{
+                        let copy=data.clone();
+                        view().flex_row().flex_wrap().gap(px(6.))
+                            .child(action(&format!("reprint-{}",o.id),"In hóa đơn",false,move||printer.send(db,session,copy.clone())))
+                            .child(action(&format!("receipt-preview-{}",o.id),"Xem hóa đơn",false,move||show.set(Some(data.clone()))))
+                    }))
                 }))
                 .child((role==Role::Staff).then(||action("end-shift","Kết ca",false,move||{
                     if db.with(|d|d.end_shift(&session.get())).is_ok(){refresh.update(|v|*v+=1);}

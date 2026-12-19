@@ -40,7 +40,13 @@ impl From<&Order> for Draft {
 }
 
 #[derive(Clone,Debug,PartialEq,Eq)]
-pub struct Receipt { pub id:i64,pub items:String,pub total:i64,pub payment:Payment,pub staff:Option<String>, pub detail_lines:Vec<String> }
+pub struct Shop { pub name:String, pub phone:String }
+impl Default for Shop {
+    fn default()->Self{Self{name:"Sổ Đơn · Quầy cà phê".into(),phone:String::new()}}
+}
+
+#[derive(Clone,Debug,PartialEq,Eq)]
+pub struct Receipt { pub id:i64,pub items:String,pub total:i64,pub payment:Payment,pub staff:Option<String>, pub detail_lines:Vec<String>, pub shop:Shop, pub time:String }
 
 pub struct Orders(Connection);
 
@@ -88,6 +94,17 @@ impl Orders {
               ipv4 TEXT NOT NULL,
               port INTEGER NOT NULL CHECK(port BETWEEN 1 AND 65535)
             );
+            CREATE TABLE IF NOT EXISTS pos_shop (
+              id INTEGER PRIMARY KEY CHECK(id=1),
+              name TEXT NOT NULL CHECK(length(name) BETWEEN 1 AND 80),
+              phone TEXT NOT NULL CHECK(length(phone)<=26)
+            );
+            CREATE TABLE IF NOT EXISTS pos_bill_header (
+              order_id INTEGER PRIMARY KEY REFERENCES pos_sales(order_id) ON DELETE CASCADE,
+              shop_name TEXT NOT NULL,
+              phone TEXT NOT NULL,
+              cashier TEXT NOT NULL
+            );
             PRAGMA foreign_keys=ON;",
         ).map_err(|e| e.to_string())?;
         auth::schema(&conn)?;
@@ -126,6 +143,38 @@ impl Orders {
     pub fn login(&self,id:i64,role:Role,pin:&str)->Result<Session,String>{auth::login(&self.0,id,role,pin)}
     pub fn end_shift(&self,s:&Session)->Result<(),String>{auth::end_shift(&self.0,s)}
 
+    fn read_shop(db:&Connection)->Result<Shop,String>{
+        let shop=db.query_row("SELECT name,phone FROM pos_shop WHERE id=1",[],|r|
+            Ok(Shop{name:r.get(0)?,phone:r.get(1)?})).optional().map_err(|e|e.to_string())?;
+        Ok(shop.unwrap_or_default())
+    }
+
+    pub fn shop(&self,s:&Session)->Result<Shop,String>{
+        auth::check(&self.0,s,&[Role::Manager,Role::Staff])?;
+        Self::read_shop(&self.0)
+    }
+    pub fn set_shop(&self,s:&Session,name:&str,phone:&str)->Result<(),String>{
+        auth::check(&self.0,s,&[Role::Manager])?;
+        let (name,phone)=(name.trim(),phone.trim());
+        if !(1..=80).contains(&name.chars().count()) || name.chars().any(char::is_control) {
+            return Err("Nhập tên cửa hàng (1–80 ký tự).".into());
+        }
+        if !phone.is_empty() && (phone.len()>26 || !phone.bytes().all(|b|b.is_ascii_digit() || b"+ ().-".contains(&b))
+            || !(6..=16).contains(&phone.bytes().filter(u8::is_ascii_digit).count())) {
+            return Err("Số điện thoại cửa hàng không hợp lệ.".into());
+        }
+        self.0.execute("INSERT INTO pos_shop(id,name,phone) VALUES(1,?1,?2)
+            ON CONFLICT(id) DO UPDATE SET name=excluded.name,phone=excluded.phone",
+            params![name,phone]).map_err(|e|e.to_string())?;
+        Ok(())
+    }
+    pub fn quote_header(&self,s:&Session)->Result<(Shop,String),String>{
+        let shop=self.shop(s)?;
+        let time=self.0.query_row("SELECT strftime('%d/%m/%Y %H:%M:%S','now','+7 hours')",[],|r|r.get(0))
+            .map_err(|e|e.to_string())?;
+        Ok((shop,time))
+    }
+
     pub fn printer(&self,s:&Session)->Result<Option<std::net::SocketAddrV4>,String>{
         auth::check(&self.0,s,&[Role::Manager,Role::Staff])?;
         let row=self.0.query_row("SELECT ipv4,port FROM pos_printer WHERE id=1",[],|r|
@@ -152,8 +201,11 @@ impl Orders {
 
     fn receipts_where(&self,s:&Session,only_id:Option<i64>)->Result<Vec<Receipt>,String>{
         auth::check(&self.0,s,&Role::ALL)?;
-        let mut q=self.0.prepare("SELECT o.id,o.item,o.unit_price,p.payment,u.name
+        let current=Self::read_shop(&self.0)?;
+        let mut q=self.0.prepare("SELECT o.id,o.item,o.unit_price,p.payment,COALESCE(h.cashier,u.name),
+            h.shop_name,h.phone,strftime('%d/%m/%Y %H:%M:%S',p.placed_at,'+7 hours')
             FROM pos_sales p JOIN orders o ON o.id=p.order_id
+            LEFT JOIN pos_bill_header h ON h.order_id=p.order_id
             LEFT JOIN sale_attribution a ON a.order_id=p.order_id
             LEFT JOIN local_accounts u ON u.id=a.account_id
             LEFT JOIN shifts sh ON sh.id=a.shift_id
@@ -162,7 +214,10 @@ impl Orders {
         let rows=q.query_map(params![s.role().key(),s.id(),only_id],|r|Ok(Receipt{
             id:r.get(0)?,items:r.get(1)?,total:r.get(2)?,
             payment:if r.get::<_,String>(3)?=="cash"{Payment::Cash}else{Payment::Transfer},
-            staff:r.get(4)?,detail_lines:Vec::new()
+            staff:r.get(4)?,detail_lines:Vec::new(),
+            shop:Shop{name:r.get::<_,Option<String>>(5)?.unwrap_or_else(||current.name.clone()),
+                phone:r.get::<_,Option<String>>(6)?.unwrap_or_else(||current.phone.clone())},
+            time:r.get::<_,Option<String>>(7)?.unwrap_or_else(||"Không rõ".into())
         })).map_err(|e|e.to_string())?;
         let mut result=rows.collect::<Result<Vec<_>,_>>().map_err(|e|e.to_string())?;
         let mut detail=self.0.prepare("SELECT name,quantity,unit_price,description,note FROM pos_custom_lines WHERE order_id=?1 ORDER BY line_no").map_err(|e|e.to_string())?;
@@ -227,6 +282,9 @@ impl Orders {
             for line in lines { insert.execute(params![id,line.code,line.name,line.quantity,line.price]).map_err(|e| e.to_string())?; }
         }
         if let Some(s)=session {
+            let shop=Self::read_shop(&tx)?;
+            tx.execute("INSERT INTO pos_bill_header(order_id,shop_name,phone,cashier) VALUES(?1,?2,?3,?4)",
+                params![id,shop.name,shop.phone,s.name()]).map_err(|e|e.to_string())?;
             let shift=auth::start_shift(&tx,s)?;
             tx.execute("INSERT INTO sale_attribution(order_id,account_id,shift_id) VALUES(?1,?2,?3)",params![id,s.id(),shift]).map_err(|e|e.to_string())?;
         }
@@ -387,6 +445,30 @@ mod tests {
         assert!(!rows[0].detail_lines[2].contains("Đường"));
         assert_eq!(rows[1].id,legacy_id);
         assert!(rows[1].detail_lines.is_empty());
+    }
+
+    #[test]
+    fn reprint_retains_shop_phone_cashier_and_original_payment_time() {
+        let dir=tempfile::tempdir().unwrap();
+        let path=dir.path().join("receipt.sqlite");
+        let mut db=Orders::open(Some(&path)).unwrap();
+        let manager=db.initialize("Chủ quán","193527").unwrap();
+        let cashier=db.create_account(&manager,"Lan",Role::Staff,"283624").unwrap();
+        let staff=db.login(cashier.id,Role::Staff,"283624").unwrap();
+        db.set_shop(&manager,"Quán Trà Mây","0000000000").unwrap();
+        let cart=[CartLine {item:1,count:1,options:Options::default()}];
+        let id=db.checkout_custom_as(&staff,&cart,Payment::Transfer).unwrap();
+        db.0.execute("UPDATE pos_sales SET placed_at='2026-12-19 18:05:06' WHERE order_id=?1",[id]).unwrap();
+        db.set_shop(&manager,"Tên cửa hàng mới","0000000001").unwrap();
+        drop(db);
+        let db=Orders::open(Some(&path)).unwrap();
+        let manager=db.login(manager.id(),Role::Manager,"193527").unwrap();
+        let receipt=db.paid_receipt(&manager,id).unwrap();
+        assert_eq!(receipt.shop.name,"Quán Trà Mây");
+        assert_eq!(receipt.shop.phone,"0000000000");
+        assert_eq!(receipt.staff.as_deref(),Some("Lan"));
+        assert_eq!(receipt.time,"20/12/2026 01:05:06");
+        assert_eq!(db.receipts(&manager).unwrap().len(),1);
     }
 
     #[test]

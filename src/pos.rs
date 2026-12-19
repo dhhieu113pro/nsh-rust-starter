@@ -42,6 +42,27 @@ pub fn front(db:Stored<Orders>, session:Stored<Session>, logout:impl Fn()+Copy+'
     let note=signal(String::new());
     let print=signal(None::<Slip>);
     let latest_paid=signal(None::<i64>);
+    let printer=crate::print_ui::PrintState::new();
+    let quote=move |preview:bool|{
+        let cart=basket.get();
+        if cart.is_empty(){return;}
+        match db.with(|d|d.quote_header(&session.get())){
+            Ok((shop,time))=>{
+                let slip=Slip::quote(&cart,session.get().name(),details(&cart).1,&shop,&time);
+                if preview {print.set(Some(slip));}else{printer.send(db,session,slip);}
+            }
+            Err(e)=>printer.message.set(e),
+        }
+    };
+    let paid=move |id:i64,preview:bool|{
+        match db.with(|d|d.paid_receipt(&session.get(),id)){
+            Ok(receipt)=>{
+                let slip=Slip::receipt(&receipt);
+                if preview {print.set(Some(slip));}else{printer.send(db,session,slip);}
+            }
+            Err(e)=>printer.message.set(e),
+        }
+    };
     let add=move |item:usize, options:Options| {
         let mut accepted=true;
         basket.update(|b| {
@@ -60,8 +81,11 @@ pub fn front(db:Stored<Orders>, session:Stored<Session>, logout:impl Fn()+Copy+'
                     .child(view().w(px(40.)).h(px(40.)).rounded(px(13.)).bg(rgb(GREEN)).items_center().justify_center().child(strong("☕",21.,WHITE)))
                     .child(view().gap(px(2.)).child(strong("Sổ Đơn · Quầy cà phê",17.,TEXT)).child(label(format!("{} · {}",session.get().name(),session.get().role().label()),10.,GREEN))))
                 .child(view().flex_row().gap(px(4.)).child((session.get().role()==Role::Manager).then(||cta("Quản lý",ACTIVE,GREEN,manager_home))).child(button().test_id("logout").on_press(logout).p(px(8.)).rounded(px(10.)).bg(rgb(ACTIVE)).child(strong("Ra",12.,GREEN)))))
+            .child(when(move||print.get().is_none()&&!printer.message.get().is_empty(),move||
+                view().rounded(px(9.)).px(px(10.)).py(px(4.)).bg(rgb(WHITE))
+                    .child(label(printer.message.get(),12.,NAVY))))
             .child(dynamic(move || if let Some(slip)=print.get() {
-                crate::print_ui::preview(db,session,print,slip)
+                crate::print_ui::preview(print,slip)
             } else if let Some((item,existing))=edit.get() {
                 let d=MENU[item];
                 let opts=draft.get();
@@ -100,7 +124,7 @@ pub fn front(db:Stored<Orders>, session:Stored<Session>, logout:impl Fn()+Copy+'
                             else { fault.set("Đã đạt giới hạn số lượng trong giỏ.".into()); }
                         })).into_element()
             } else if archive.get() {
-                scroll().flex_1().child(crate::portal::report(db,session,Some(print))).into_element()
+                scroll().flex_1().child(crate::portal::report(db,session,Some((print,printer)))).into_element()
             } else if review.get() {
                 view().flex_1().gap(px(9.))
                     .child(view().flex_row().justify_between().items_center()
@@ -126,17 +150,17 @@ pub fn front(db:Stored<Orders>, session:Stored<Session>, logout:impl Fn()+Copy+'
                             cta(p.label(),if active { GREEN } else { BG },if active{WHITE}else{NAVY},move || payment.set(p))
                         })))
                         .child(label("Chỉ xác nhận sau khi đã nhận tiền. Không kết nối cổng thanh toán.",11.,MUTED)))
-                    .child(when(move||!basket.get().is_empty(),move||chip("open-prebill","In tạm tính",false,move||{
-                        let cart=basket.get();
-                        if !cart.is_empty(){print.set(Some(Slip::quote(&cart,session.get().name(),details(&cart).1)));}
-                    })))
+                    .child(when(move||!basket.get().is_empty(),move||
+                        view().flex_row().flex_wrap().gap(px(6.))
+                            .child(chip("direct-prebill","In tạm tính",false,move||quote(false)))
+                            .child(chip("open-prebill","Xem tạm tính",false,move||quote(true)))))
                     .child(when(move || !fault.get().is_empty(),move || label(fault.get(),13.,0xb42a29)))
                     .child(view().flex_row().items_center().justify_between().gap(px(8.)).rounded(px(15.)).bg(rgb(NAVY)).p(px(10.))
                         .child(view().gap(px(3.)).child(label("Tổng thanh toán",11.,0xc5d4eb)).child(strong(dong(details(&basket.get()).1),21.,WHITE)))
                         .child(button().disabled(move||basket.get().is_empty()).min_h(px(44.)).px(px(12.)).rounded(px(11.)).bg(rgb(GREEN)).child(strong("Xác nhận đã nhận",13.,WHITE)).on_press(move || {
                             let selected=basket.get();
                             match db.with(|d|d.checkout_custom_as(&session.get(),&selected,payment.get())) {
-                                Ok(id)=>{latest_paid.set(Some(id));basket.set(Vec::new());review.set(false);fault.set(String::new());notice.set(format!("Đã lưu đơn #{id:04} · {}",dong(details(&selected).1)));},
+                                Ok(id)=>{printer.message.set(String::new());latest_paid.set(Some(id));basket.set(Vec::new());review.set(false);fault.set(String::new());notice.set(format!("Đã lưu đơn #{id:04} · {}",dong(details(&selected).1)));},
                                 Err(e)=>fault.set(e),
                             }
                         }))).into_element()
@@ -150,12 +174,10 @@ pub fn front(db:Stored<Orders>, session:Stored<Session>, logout:impl Fn()+Copy+'
                     })))
                     .child(when(move || !notice.get().is_empty(),move ||
                         view().rounded(px(10.)).p(px(9.)).bg(rgb(ACTIVE)).child(strong(notice.get(),13.,GREEN))))
-                    .child(dynamic(move||latest_paid.get().map(|id|chip("open-paid-bill","In hóa đơn",false,move||{
-                        match db.with(|d|d.paid_receipt(&session.get(),id)){
-                            Ok(receipt)=>print.set(Some(Slip::receipt(&receipt))),
-                            Err(e)=>notice.set(e),
-                        }
-                    }))))
+                    .child(dynamic(move||latest_paid.get().map(|id|
+                        view().flex_row().flex_wrap().gap(px(6.))
+                            .child(chip("direct-paid-bill","In hóa đơn",false,move||paid(id,false)))
+                            .child(chip("open-paid-bill","Xem hóa đơn",false,move||paid(id,true))))))
                     .child(scroll().flex_1().child(dynamic(move ||{
                         let q=folded(search.get().trim()); let c=category.get(); let selected=basket.get();
                         let matches=MENU.iter().copied().enumerate().filter(|(_,d)|
