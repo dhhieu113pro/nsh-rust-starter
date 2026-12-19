@@ -1,0 +1,61 @@
+name: NSH test and package
+on:
+  push:
+    branches: [main]
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  package:
+    name: ${{ matrix.target }}
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 45
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - os: windows-2025
+            target: windows
+          - os: ubuntu-24.04
+            target: android
+            components: android
+          - os: macos-15
+            target: ios-simulator
+            components: ios
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: native-shell/setup-nsh@v1
+        with:
+          version: v0.10.1
+          components: ${{ matrix.components }}
+      - name: Android toolchain
+        if: matrix.target == 'android'
+        run: |
+          sdkmanager "platforms;android-35" "build-tools;35.0.0" "ndk;27.3.13750724"
+          echo "ANDROID_NDK_HOME=$ANDROID_HOME/ndk/27.3.13750724" >> "$GITHUB_ENV"
+          rustup target add aarch64-linux-android
+      - name: iOS simulator toolchain
+        if: matrix.target == 'ios-simulator'
+        run: |
+          if [ "$(uname -m)" = arm64 ]; then rustup target add aarch64-apple-ios-sim; else rustup target add x86_64-apple-ios; fi
+      - name: Interactive UI smoke test (headless)
+        if: matrix.target != 'android'
+        run: nsh test
+      - name: Package Android APK
+        if: matrix.target == 'android'
+        run: nsh package --target android --abi arm64-v8a
+      - name: Package Windows or iOS Simulator
+        if: matrix.target != 'android'
+        run: nsh package --target ${{ matrix.target }}
+      - uses: actions/upload-artifact@v4
+        with:
+          name: nsh-${{ matrix.target }}
+          path: .nsh/out/
+          include-hidden-files: true
+          if-no-files-found: error
+          retention-days: 7
