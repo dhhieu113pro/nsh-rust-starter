@@ -1,0 +1,62 @@
+name: Native UI recordings
+on:
+  push:
+    branches: [proof/native-captures]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+env:
+  CARGO_PROFILE_DEV_DEBUG: "0"
+  CARGO_PROFILE_RELEASE_LTO: "false"
+
+jobs:
+  windows:
+    runs-on: windows-2025
+    timeout-minutes: 40
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: native-shell/setup-nsh@v1
+        with:
+          version: v0.10.1
+      - name: Ensure FFmpeg is available
+        shell: pwsh
+        run: |
+          if (-not (Get-Command ffmpeg -ErrorAction SilentlyContinue)) { choco install ffmpeg -y --no-progress; if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE } }
+          if (-not (Get-Command ffmpeg -ErrorAction SilentlyContinue)) { "$env:ChocolateyInstall/bin" | Out-File -FilePath $env:GITHUB_PATH -Encoding utf8 -Append }
+      - name: Test and record a real Windows app window
+        shell: pwsh
+        run: ./scripts/record-native-windows.ps1
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: so-don-windows-recording
+          path: test-recordings/
+          if-no-files-found: error
+          retention-days: 7
+
+  ios:
+    runs-on: macos-15
+    timeout-minutes: 40
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: native-shell/setup-nsh@v1
+        with:
+          version: v0.10.1
+          components: ios
+      - name: Ensure FFmpeg is available
+        run: command -v ffprobe >/dev/null && command -v ffmpeg >/dev/null || brew install ffmpeg
+      - name: Test and record the iPhone simulator
+        run: bash scripts/record-native-ios.sh
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: so-don-ios-simulator-recording
+          path: test-recordings/
+          if-no-files-found: error
+          retention-days: 7
