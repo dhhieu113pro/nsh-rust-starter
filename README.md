@@ -14,11 +14,21 @@ Cài Rust và [NSH CLI 0.10.1](https://nsh.dev/docs/installation/), sau đó ch�
 ```sh
 cargo test --locked --lib
 nsh test
+nsh package --target linux --run
 nsh package --target windows --run
 nsh package --target android --run
 nsh package --target ios-simulator --run
 ```
 
-Chạy lệnh đóng gói phù hợp với máy. Windows cần Visual Studio Build Tools C++; Android cần JDK, SDK, NDK; iOS Simulator cần macOS và Xcode. Bản cài lên iPhone thật cần chữ ký và provisioning profile. Đây là bản thử, chưa đưa lên store. Bản dùng SQLite native này không nhắm đến web/WASM.
+Chạy lệnh đóng gói phù hợp với máy. Linux cần GTK 4.14+ và các gói phát triển GTK (Ubuntu 24.04: `sudo apt install libgtk-4-dev`); Windows cần Visual Studio Build Tools C++; Android cần JDK, SDK, NDK; iOS Simulator cần macOS và Xcode. Bản cài lên iPhone thật cần chữ ký và provisioning profile. Đây là bản thử, chưa đưa lên store. Bản dùng SQLite native này không nhắm đến web/WASM.
 
 Test thủ công: tạo đơn 2 × 35.000 đ → thấy 70.000 đ → sửa số lượng thành 3 và chọn Đã giao → thấy 105.000 đ → đóng/mở lại → xác nhận đơn vẫn còn. Unit test SQLite mở lại file thật; UI test headless không thay thế test trên máy.
+
+### Linux native
+
+App dùng GTK, không mở trong trình duyệt. Trên máy đã cài thư viện GTK:
+```sh
+cargo run --locked --features desktop
+nsh package --target linux
+```
+Gói Linux `.tar.gz` nằm trong `.nsh/out/`. Kiểm thử cửa sổ GTK trên máy không có màn hình: cài `xvfb` và `xauth`, rồi chạy `nsh test --target linux --headless --filter 1200px`. Test này dùng backend GTK thật trong màn hình ảo.

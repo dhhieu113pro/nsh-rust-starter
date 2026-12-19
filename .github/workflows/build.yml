@@ -24,6 +24,8 @@ jobs:
           - os: windows-2025
             target: windows
           - os: ubuntu-24.04
+            target: linux
+          - os: ubuntu-24.04
             target: android
             components: android
           - os: macos-15
@@ -37,6 +39,11 @@ jobs:
         with:
           version: v0.10.1
           components: ${{ matrix.components }}
+      - name: Linux GTK and virtual display
+        if: matrix.target == 'linux'
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends libgtk-4-dev xauth xvfb
       - name: Android toolchain
         if: matrix.target == 'android'
         run: |
@@ -56,10 +63,16 @@ jobs:
           if [ "$(uname -m)" = arm64 ]; then rustup target add aarch64-apple-ios-sim; else rustup target add x86_64-apple-ios; fi
       - name: Interactive UI smoke test (headless)
         run: nsh test
+      - name: Native GTK window test
+        if: matrix.target == 'linux'
+        env:
+          GDK_BACKEND: x11
+          GSK_RENDERER: cairo
+        run: nsh test --target linux --headless --filter 1200px
       - name: Package Android APK
         if: matrix.target == 'android'
         run: nsh package --target android --abi arm64-v8a,x86_64
-      - name: Package Windows or iOS Simulator
+      - name: Package Linux, Windows, or iOS Simulator
         if: matrix.target != 'android'
         run: nsh package --target ${{ matrix.target }}
       - name: Zip the iOS Simulator app for download
@@ -74,6 +87,7 @@ jobs:
           path: |
             .nsh/out/*.zip
             .nsh/out/*.apk
+            .nsh/out/*.tar.gz
           include-hidden-files: true
           if-no-files-found: error
           retention-days: 7
