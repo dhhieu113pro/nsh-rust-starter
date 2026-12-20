@@ -23,6 +23,11 @@ if [[ "${RECORD_HELD:-}" == true ]]; then
   video=So-Don-Android-Giu-Don.mp4
   stages=(01-hold 02-no-overwrite 03-next-sale 04-held-list 05-restored 06-receipt 07-cleared)
 fi
+if [[ "${RECORD_DISCOUNT:-}" == true ]]; then
+  test_file=AndroidDiscountRecord.test.tsx
+  video=So-Don-Android-Giam-Gia.mp4
+  stages=(01-fixed 02-percent 03-quote 04-receipt 05-cash 06-refund)
+fi
 remote=/sdcard/so-don-test.mp4
 "${a[@]}" shell rm -f "$remote"
 "${a[@]}" shell settings put system show_touches 1

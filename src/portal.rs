@@ -215,6 +215,7 @@ pub fn report(db:Stored<Orders>,session:Stored<Session>,print:Option<(Signal<Opt
                     let can_refund=role==Role::Manager&&o.refund.is_none();
                     view().rounded(px(12.)).bg(rgb(WHITE)).p(px(10.)).gap(px(4.))
                     .child(strong(format!("#{:04} · {}",id,dong(o.total)),15.,NAVY))
+                    .child(o.discount.map(|(gross,saved)|line(format!("Tiền hàng: {} · Giảm: {}",dong(gross),dong(saved)),12.,MUTED)))
                     .child(o.detail_lines.is_empty().then(||line(o.items,13.,NAVY)))
                     .child(o.detail_lines.into_iter().map(|item|line(item,13.,NAVY)))
                     .child(line(format!("{} · {}",payment.label(),o.staff.as_deref().unwrap_or("Chưa gán nhân viên")),12.,MUTED))

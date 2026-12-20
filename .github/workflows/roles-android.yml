@@ -1,7 +1,7 @@
 name: Android 3-role test and recording
 on:
   push:
-    branches: [feature/roles-android, feature/menu-options, feature/receipt-printing, feature/menu-admin, feature/pos-operations, feature/pos-hold]
+    branches: [feature/roles-android, feature/menu-options, feature/receipt-printing, feature/menu-admin, feature/pos-operations, feature/pos-hold, feature/pos-discount]
   workflow_dispatch:
 
 permissions:
@@ -27,9 +27,10 @@ jobs:
         run: |
           cargo test --locked --lib
           nsh test App.test.tsx
-          if [[ "$GITHUB_REF_NAME" == "feature/menu-admin" || "$GITHUB_REF_NAME" == "feature/pos-operations" || "$GITHUB_REF_NAME" == "feature/pos-hold" ]]; then nsh test Catalog.test.tsx; fi
-          if [[ "$GITHUB_REF_NAME" == "feature/pos-operations" || "$GITHUB_REF_NAME" == "feature/pos-hold" ]]; then nsh test Operations.test.tsx; fi
-          if [[ "$GITHUB_REF_NAME" == "feature/pos-hold" ]]; then nsh test Held.test.tsx; fi
+          if [[ "$GITHUB_REF_NAME" == "feature/menu-admin" || "$GITHUB_REF_NAME" == "feature/pos-operations" || "$GITHUB_REF_NAME" == "feature/pos-hold" || "$GITHUB_REF_NAME" == "feature/pos-discount" ]]; then nsh test Catalog.test.tsx; fi
+          if [[ "$GITHUB_REF_NAME" == "feature/pos-operations" || "$GITHUB_REF_NAME" == "feature/pos-hold" || "$GITHUB_REF_NAME" == "feature/pos-discount" ]]; then nsh test Operations.test.tsx; fi
+          if [[ "$GITHUB_REF_NAME" == "feature/pos-hold" || "$GITHUB_REF_NAME" == "feature/pos-discount" ]]; then nsh test Held.test.tsx; fi
+          if [[ "$GITHUB_REF_NAME" == "feature/pos-discount" ]]; then nsh test Discount.test.tsx; fi
       - name: Android NDK and emulator acceleration
         run: |
           sdk="${ANDROID_HOME:-${ANDROID_SDK_ROOT:-/usr/local/lib/android/sdk}}"
@@ -57,13 +58,14 @@ jobs:
           emulator-boot-timeout: 900
           script: bash scripts/record-android-roles.sh
         env:
+          RECORD_DISCOUNT: ${{ github.ref_name == 'feature/pos-discount' }}
           RECORD_HELD: ${{ github.ref_name == 'feature/pos-hold' }}
           RECORD_OPERATIONS: ${{ github.ref_name == 'feature/pos-operations' }}
           RECORD_CATALOG: ${{ github.ref_name == 'feature/menu-admin' }}
       - uses: actions/upload-artifact@v4
         if: always()
         with:
-          name: ${{ github.ref_name == 'feature/pos-hold' && 'so-don-android-held' || github.ref_name == 'feature/pos-operations' && 'so-don-android-operations' || github.ref_name == 'feature/menu-admin' && 'so-don-android-menu-admin' || 'so-don-android-3-roles' }}
+          name: ${{ github.ref_name == 'feature/pos-discount' && 'so-don-android-discount' || github.ref_name == 'feature/pos-hold' && 'so-don-android-held' || github.ref_name == 'feature/pos-operations' && 'so-don-android-operations' || github.ref_name == 'feature/menu-admin' && 'so-don-android-menu-admin' || 'so-don-android-3-roles' }}
           path: test-recordings/
           if-no-files-found: ignore
           retention-days: 7

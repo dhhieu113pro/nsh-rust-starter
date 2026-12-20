@@ -1,0 +1,30 @@
+import { expect, open } from "nsh/test";
+type App=Awaited<ReturnType<typeof open>>;
+export async function discountFlow(app:App,stage:(name:string)=>Promise<void>=async()=>{}) {
+  const press=async(id:string)=>app.press(`id:${id}`);
+  const pin=async(code:string)=>{for(const digit of code) await press(`pin-${digit}`);};
+  const field=async(id:string,value:string)=>{await app.type(`id:${id}`,value);await app.submit(`id:${id}`);};
+  const has=(x:string)=>expect(app.texts().some(t=>t.includes(x))).toBe(true);
+  const login=async(role:string,id:number,code:string)=>{await press(`role-${role}`);await press(`account-${id}`);await pin(code);await press("login-submit");};
+  await field("manager-name","Quản lý");await pin("193527");await press("login-submit");await pin("193527");await press("login-submit");
+  await press("admin-accounts");await press("role-staff");await field("new-account-name","Lan");
+  await pin("283624");await press("create-account");await pin("283624");await press("create-account");await press("logout");
+  await login("staff",2,"283624");await press("CF03");await app.press("role:button[Thanh toán]");
+  await press("open-discount");await field("discount-value","101");await press("apply-discount");has("1 đến 100");
+  await press("discount-amount");await field("discount-value","40000");await press("apply-discount");has("không vượt tiền hàng");
+  await app.clear("id:discount-value");await field("discount-value","5000");await press("apply-discount");has("30.000 ₫");await stage("01-fixed");
+  await press("hold-cart");await press("confirm-hold");await press("held-list");has("30.000 ₫");
+  await press("resume-held-1");has("Giảm giá · 5.000 ₫");
+  await press("open-discount");await press("discount-percent");await field("discount-value","10");await press("apply-discount");
+  has("Giảm giá · 10%");has("Tiền hàng: 35.000 ₫ · Giảm: 3.500 ₫");has("31.500 ₫");await stage("02-percent");
+  await press("open-prebill");has("PHIẾU TẠM TÍNH");has("Tiền hàng: 35.000 ₫");has("Giảm giá: 3.500 ₫");has("TỔNG: 31.500 ₫");
+  await stage("03-quote");await press("close-print-preview");
+  await field("cash-tendered","35000");has("Tiền thối: 3.500 ₫");await app.press("Xác nhận đã nhận");has("Đã lưu đơn #0001 · 31.500 ₫");
+  await press("open-paid-bill");has("Mã đơn #0001");has("Giảm giá: 3.500 ₫");has("TỔNG: 31.500 ₫");has("Tiền thối: 3.500 ₫");
+  await stage("04-receipt");await press("close-print-preview");
+  await app.press("Doanh thu ca");has("Tổng thu: 31.500 ₫");await press("end-shift");await field("cash-counted","31500");
+  has("Dự kiến: 31.500 ₫");has("Chênh lệch: 0 ₫");await stage("05-cash");await press("confirm-end-shift");
+  await press("logout");await login("manager",1,"193527");await press("manager-report");await press("refund-1");
+  await field("refund-reason","Khách đổi ý");await press("confirm-refund");has("Đã hoàn: 31.500 ₫");has("Thu ròng: 0 ₫");
+  await press("end-shift");has("Tiền hoàn: 31.500 ₫");await stage("06-refund");
+}

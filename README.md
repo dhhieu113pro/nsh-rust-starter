@@ -81,3 +81,11 @@ Chọn **Giữ đơn** ở màn thanh toán, nhập tên gợi nhớ nếu muố
 Mở lại không xóa bản lưu. Chọn **Giữ đơn** lần nữa để cập nhật, hoặc thanh toán/hủy để kết thúc. Thao tác thanh toán hay hủy và xóa đơn giữ được ghi trong cùng một giao dịch SQLite; không thể thanh toán lại từ cửa sổ cũ. Đơn giữ không tính doanh thu hay quỹ tiền mặt. Khi giá hoặc tùy chọn đã đổi trong thực đơn, quầy yêu cầu chọn lại món trước khi thu tiền.
 
 E2E: `nsh test Held.test.tsx`.
+
+### Giảm giá cả đơn
+
+Tại màn thanh toán, chọn **Giảm giá**, nhập số tiền đồng hoặc phần trăm nguyên (1–100), rồi bấm **Áp dụng giảm giá**. Phần lẻ dưới 1 đồng được làm tròn xuống ở khoản giảm. Số tiền giảm không được vượt tổng tiền hàng. Có thể bỏ giảm giá trước khi thu tiền.
+
+Đơn giữ lưu mức giảm cùng giỏ. Phiếu tạm tính và phiếu đã thanh toán ghi tiền hàng, khoản giảm và tổng phải thu. Tiền thối, doanh thu, hoàn tiền và đối soát dùng số thực thu sau giảm, không dùng giá gốc. Không cộng dồn nhiều mức giảm; chưa có mã khuyến mãi hay giảm từng món.
+
+E2E: `nsh test Discount.test.tsx`.

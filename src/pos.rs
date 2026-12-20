@@ -1,3 +1,4 @@
+use crate::discount::Discount;
 use nsh_base::{button,input};
 use nsh_core::prelude::*;
 use crate::menu::{drink_art,folded,Category};
@@ -40,6 +41,8 @@ pub fn front(db:Stored<Orders>, session:Stored<Session>, logout:impl Fn()+Copy+'
     let category=signal(None::<Category>); let archive=signal(false);
     let holding=signal(false); let held_queue=signal(false);
     let current_held=signal(None::<crate::held::HeldKey>); let held_name=signal(String::new());
+    let discount=signal(Discount::None);let discounting=signal(false);
+    let pct_mode=signal(true);let discount_entry=signal(String::new());
     let review=signal(false); let payment=signal(Payment::Cash);
     let tender=signal(String::new()); let void_reason=signal(String::new()); let voiding=signal(false);
     let notice=signal(String::new()); let fault=signal(String::new());
@@ -53,9 +56,10 @@ pub fn front(db:Stored<Orders>, session:Stored<Session>, logout:impl Fn()+Copy+'
     let quote=move |preview:bool|{
         let cart=basket.get();
         if cart.is_empty(){return;}
+        let price=match discount.get().price(details(&cart).1){Ok(p)=>p,Err(e)=>{fault.set(e);return;}};
         match db.with(|d|d.quote_header(&session.get())){
             Ok((shop,time))=>{
-                let slip=Slip::quote(&cart,session.get().name(),details(&cart).1,&shop,&time);
+                let slip=Slip::quote_priced(&cart,session.get().name(),price,&shop,&time);
                 if preview {print.set(Some(slip));}else{printer.send(db,session,slip);}
             }
             Err(e)=>printer.message.set(e),
@@ -131,17 +135,53 @@ pub fn front(db:Stored<Orders>, session:Stored<Session>, logout:impl Fn()+Copy+'
                             if saved { edit.set(None);fault.set(String::new()); }
                             else { fault.set("Đã đạt giới hạn số lượng trong giỏ.".into()); }
                         })).into_element()
+            } else if discounting.get() {
+                view().flex_1().min_h(px(0.))
+                    .child(scroll().flex_1().child(view().gap(px(10.))
+                        .child(strong("Giảm giá cả đơn",20.,TEXT))
+                        .child(view().flex_row().gap(px(6.))
+                            .child(dynamic(move||chip("discount-percent","Phần trăm (%)",pct_mode.get(),move||{
+                                if !pct_mode.get(){discount_entry.set(String::new());pct_mode.set(true);}fault.set(String::new());
+                            })))
+                            .child(dynamic(move||chip("discount-amount","Số tiền (₫)",!pct_mode.get(),move||{
+                                if pct_mode.get(){discount_entry.set(String::new());pct_mode.set(false);}fault.set(String::new());
+                            }))))
+                        .child(input().test_id("discount-value").value(move||discount_entry.get())
+                            .on_change(move|v:&str|discount_entry.set(v.to_owned()))
+                            .placeholder("Nhập số nguyên").min_h(px(46.)).px(px(10.)).rounded(px(10.)).bg(rgb(WHITE)))
+                        .child(dynamic(move||{
+                            let gross=details(&basket.get()).1;let raw=discount_entry.get();
+                            let preview=Discount::from_entry(pct_mode.get(),&raw).and_then(|d|d.price(gross));
+                            view().gap(px(4.)).child(label(format!("Tiền hàng: {}",dong(gross)),14.,TEXT))
+                                .child(label(if let Ok(p)=preview{format!("Giảm {} · Còn thu {}",dong(p.saved),dong(p.due))}
+                                    else if raw.is_empty(){"Nhập mức giảm để tính số phải thu.".into()}else{"Mức giảm không hợp lệ.".into()},14.,GREEN))
+                        }))
+                        .child(when(move||!fault.get().is_empty(),move||label(fault.get(),13.,0xb42a29)))
+                        .child(chip("apply-discount","Áp dụng giảm giá",true,move||{
+                            match Discount::from_entry(pct_mode.get(),&discount_entry.get())
+                                .and_then(|d|d.price(details(&basket.get()).1).map(|_|d)){
+                                Ok(d)=>{discount.set(d);fault.set(String::new());discounting.set(false);},
+                                Err(e)=>fault.set(e),
+                            }
+                        }))
+                        .child(chip("clear-discount","Bỏ giảm giá",false,move||{
+                            discount.set(Discount::None);fault.set(String::new());discounting.set(false);
+                        }))
+                        .child(chip("back-discount","Về thanh toán",false,move||{fault.set(String::new());discounting.set(false);}))))
+                    .into_element()
             } else if holding.get() {
+                let (count,gross)=details(&basket.get());
+                let total=discount.get().price(gross).map(|p|dong(p.due)).unwrap_or_else(|_|"Cần sửa mức giảm".into());
                 view().flex_1().gap(px(9.))
                     .child(strong("Giữ đơn chưa thanh toán",20.,TEXT))
-                    .child(label(format!("{} món · {}",details(&basket.get()).0,dong(details(&basket.get()).1)),14.,TEXT))
+                    .child(label(format!("{count} món · {total}"),14.,TEXT))
                     .child(input().test_id("held-name").value(move||held_name.get()).on_change(move|v:&str|held_name.set(v.to_owned()))
                         .placeholder("Tên gợi nhớ, ví dụ: Khách chờ bạn").min_h(px(44.)).px(px(10.)).rounded(px(10.)).bg(rgb(WHITE)))
                     .child(label("Đơn giữ chỉ hiển thị với tài khoản của bạn và chưa tính vào doanh thu.",13.,MUTED))
                     .child(when(move||!fault.get().is_empty(),move||label(fault.get(),13.,0xb42a29)))
                     .child(chip("confirm-hold","Lưu đơn giữ",true,move||{
-                        match db.with(|d|d.hold(&session.get(),current_held.get(),&held_name.get(),&basket.get())){
-                            Ok(id)=>{basket.set(Vec::new());current_held.set(None);held_name.set(String::new());
+                        match db.with(|d|d.hold_discounted(&session.get(),current_held.get(),&held_name.get(),&basket.get(),discount.get())){
+                            Ok(id)=>{basket.set(Vec::new());discount.set(Discount::None);current_held.set(None);held_name.set(String::new());
                                 holding.set(false);review.set(false);fault.set(String::new());notice.set(format!("Đã giữ đơn #{id:04}."));},
                             Err(e)=>fault.set(e),
                         }
@@ -165,7 +205,7 @@ pub fn front(db:Stored<Orders>, session:Stored<Session>, logout:impl Fn()+Copy+'
                                 .child(available.then(||chip(format!("resume-held-{id}"),"Mở lại đơn",true,move||{
                                     if !basket.get().is_empty()||current_held.get().is_some(){return;}
                                     match db.with(|d|d.open_held(&session.get(),id)){
-                                        Ok((key,name,cart))=>{current_held.set(Some(key));held_name.set(name);basket.set(cart);
+                                        Ok((key,name,cart,saved_discount))=>{current_held.set(Some(key));held_name.set(name);basket.set(cart);discount.set(saved_discount);
                                             held_queue.set(false);payment.set(Payment::Cash);tender.set(String::new());fault.set(String::new());review.set(true);},
                                         Err(e)=>fault.set(e),
                                     }
@@ -182,7 +222,7 @@ pub fn front(db:Stored<Orders>, session:Stored<Session>, logout:impl Fn()+Copy+'
                     .child(when(move||!fault.get().is_empty(),move||label(fault.get(),13.,0xb42a29)))
                     .child(chip("confirm-void","Xác nhận hủy đơn",true,move||{
                         match db.with(|d|d.void_cart(&session.get(),&basket.get(),&void_reason.get(),current_held.get())){
-                            Ok(id)=>{basket.set(Vec::new());current_held.set(None);held_name.set(String::new());review.set(false);voiding.set(false);notice.set(format!("Đã hủy đơn tạm #{id:04}."));fault.set(String::new());},
+                            Ok(id)=>{basket.set(Vec::new());discount.set(Discount::None);current_held.set(None);held_name.set(String::new());review.set(false);voiding.set(false);notice.set(format!("Đã hủy đơn tạm #{id:04}."));fault.set(String::new());},
                             Err(e)=>fault.set(e),
                         }
                     }))
@@ -190,6 +230,10 @@ pub fn front(db:Stored<Orders>, session:Stored<Session>, logout:impl Fn()+Copy+'
             } else if archive.get() {
                 scroll().flex_1().child(crate::portal::report(db,session,Some((print,printer)))).into_element()
             } else if review.get() {
+                let gross=details(&basket.get()).1;
+                let applied=discount.get();
+                let price=applied.price(gross);
+                let due=price.as_ref().ok().map(|p|p.due);
                 view().flex_1().gap(px(9.))
                     .child(view().flex_row().justify_between().items_center()
                         .child(strong(if let Some(key)=current_held.get(){format!("Đơn giữ #{:04}",key.id)}else{"Thanh toán".into()},23.,TEXT))
@@ -208,12 +252,23 @@ pub fn front(db:Stored<Orders>, session:Stored<Session>, logout:impl Fn()+Copy+'
                                         }else{fault.set("Món không còn bán. Thêm món thay thế rồi bỏ món cũ, hoặc hủy đơn.".into());}}))
                                     .child(cta("−",BG,NAVY,move || basket.update(|b| {
                                         if b[i].count==1 {
-                                            if b.len()>1||current_held.get().is_none(){b.remove(i);}
+                                            if b.len()>1||current_held.get().is_none(){b.remove(i);if b.is_empty(){discount.set(Discount::None);}}
                                             else {fault.set("Dùng Hủy đơn để kết thúc đơn giữ.".into());}
                                         }else{b[i].count-=1;}
                                     })))
                                     .child(cta("+",BLUE,WHITE,move ||basket.update(|b|b[i].count=b[i].count.saturating_add(1).min(99)))))
                         }))))
+                    .child(view().flex_row().flex_wrap().items_center().gap(px(6.))
+                        .child(chip("open-discount",applied.label(),applied!=Discount::None,move||{
+                            let (percent,value)=discount.get().entry();
+                            pct_mode.set(percent);discount_entry.set(value);fault.set(String::new());discounting.set(true);
+                        }))
+                        .child((applied!=Discount::None).then(||{
+                            match price{
+                                Ok(p)=>label(format!("Tiền hàng: {} · Giảm: {}",dong(p.gross),dong(p.saved)),12.,NAVY).into_element(),
+                                Err(e)=>label(e,12.,0xb42a29).into_element(),
+                            }
+                        })))
                     .child(view().rounded(px(16.)).p(px(12.)).bg(rgb(WHITE)).gap(px(8.))
                         .child(strong("Phương thức nhận tiền",14.,TEXT))
                         .child(view().flex_row().flex_wrap().gap(px(6.)).child([Payment::Cash,Payment::Transfer].into_iter().map(|p|{
@@ -225,7 +280,7 @@ pub fn front(db:Stored<Orders>, session:Stored<Session>, logout:impl Fn()+Copy+'
                             .child(input().test_id("cash-tendered").value(move||tender.get()).on_change(move|v:&str|tender.set(v.to_owned()))
                                 .placeholder("Để trống nếu khách đưa đủ").min_h(px(42.)).px(px(10.)).rounded(px(9.)).bg(rgb(BG)))
                             .child(dynamic(move|| {
-                                let total=details(&basket.get()).1; let raw=tender.get();
+                                let Some(total)=due else{return label("Sửa giảm giá để tính tiền thối.",13.,0xb42a29);}; let raw=tender.get();
                                 let output=if raw.trim().is_empty(){dong(0)}else{match crate::operations::amount(&raw){
                                     Ok(n) if n>=total=>dong(n-total), Ok(n)=>format!("còn thiếu {}",dong(total-n)), Err(_)=>"số tiền không hợp lệ".into(),
                                 }};
@@ -240,15 +295,17 @@ pub fn front(db:Stored<Orders>, session:Stored<Session>, logout:impl Fn()+Copy+'
                             .child(chip("void-cart","Hủy đơn",false,move||{void_reason.set(String::new());fault.set(String::new());voiding.set(true);}))))
                     .child(when(move || !fault.get().is_empty(),move || label(fault.get(),13.,0xb42a29)))
                     .child(view().flex_row().items_center().justify_between().gap(px(8.)).rounded(px(15.)).bg(rgb(NAVY)).p(px(10.))
-                        .child(view().gap(px(3.)).child(label("Tổng thanh toán",11.,0xc5d4eb)).child(strong(dong(details(&basket.get()).1),21.,WHITE)))
-                        .child(button().disabled(move||basket.get().is_empty()).min_h(px(44.)).px(px(12.)).rounded(px(11.)).bg(rgb(GREEN)).child(strong("Xác nhận đã nhận",13.,WHITE)).on_press(move || {
+                        .child(view().gap(px(3.)).child(label("Tổng thanh toán",11.,0xc5d4eb)).child(strong(due.map(dong).unwrap_or_else(||"—".into()),21.,WHITE)))
+                        .child(button().disabled(move||basket.get().is_empty()||due.is_none()).min_h(px(44.)).px(px(12.)).rounded(px(11.)).bg(rgb(GREEN)).child(strong("Xác nhận đã nhận",13.,WHITE)).on_press(move || {
                             let selected=basket.get();
                             let method=payment.get(); let raw=tender.get();
                             let given=if method==Payment::Cash&&!raw.trim().is_empty(){
                                 match crate::operations::amount(&raw){Ok(n)=>Some(n),Err(e)=>{fault.set(e);return;}}
                             }else{None};
-                            match db.with(|d|d.checkout_tendered(&session.get(),&selected,method,given,current_held.get())) {
-                                Ok(id)=>{printer.message.set(String::new());latest_paid.set(Some(id));basket.set(Vec::new());current_held.set(None);held_name.set(String::new());review.set(false);fault.set(String::new());notice.set(format!("Đã lưu đơn #{id:04} · {}",dong(details(&selected).1)));},
+                            let reduction=discount.get();
+                            let amount=match reduction.price(details(&selected).1){Ok(p)=>p.due,Err(e)=>{fault.set(e);return;}};
+                            match db.with(|d|d.checkout_discounted(&session.get(),&selected,method,given,current_held.get(),reduction)) {
+                                Ok(id)=>{printer.message.set(String::new());latest_paid.set(Some(id));basket.set(Vec::new());discount.set(Discount::None);current_held.set(None);held_name.set(String::new());review.set(false);fault.set(String::new());notice.set(format!("Đã lưu đơn #{id:04} · {}",dong(amount)));},
                                 Err(e)=>fault.set(e),
                             }
                         }))).into_element()
@@ -304,7 +361,7 @@ pub fn front(db:Stored<Orders>, session:Stored<Session>, logout:impl Fn()+Copy+'
                             .on_press(move || {payment.set(Payment::Cash);tender.set(String::new());review.set(true);})
                             .child(strong("Thanh toán",13.,WHITE)))).into_element()
             }))
-            .child(when(move||print.get().is_none()&&!voiding.get()&&!holding.get(),move||view().flex_row().gap(px(6.)).rounded(px(14.)).bg(rgb(WHITE)).p(px(5.)).shadow_sm()
+            .child(when(move||print.get().is_none()&&!voiding.get()&&!holding.get()&&!discounting.get(),move||view().flex_row().gap(px(6.)).rounded(px(14.)).bg(rgb(WHITE)).p(px(5.)).shadow_sm()
                 .child(view().flex_1().child(dynamic(move ||cta("Bán hàng",if !archive.get()&&!held_queue.get(){GREEN}else{WHITE},if !archive.get()&&!held_queue.get(){WHITE}else{NAVY},move ||{edit.set(None);fault.set(String::new());archive.set(false);held_queue.set(false);}))))
                 .child(view().flex_1().child(dynamic(move||chip("held-list","Đơn giữ",held_queue.get(),move||{
                     edit.set(None);fault.set(String::new());archive.set(false);held_queue.set(true);

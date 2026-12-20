@@ -1,3 +1,4 @@
+use crate::discount::Discount;
 use crate::{auth::{self,Role,Session}, customize::CartLine, orders::Orders};
 use rusqlite::{Connection,OptionalExtension,params};
 
@@ -39,13 +40,22 @@ pub(crate) fn consume(db:&Connection,s:&Session,key:HeldKey)->Result<(),String>{
     Ok(())
 }
 
+#[derive(serde::Serialize,serde::Deserialize)]
+#[serde(untagged)]
+enum SavedCart { WithDiscount { cart:Vec<CartLine>, discount:Discount }, Legacy(Vec<CartLine>) }
+
 impl Orders{
+    #[cfg(test)]
     pub(crate) fn hold(&self,s:&Session,key:Option<HeldKey>,label:&str,cart:&[CartLine])->Result<i64,String>{
+        self.hold_discounted(s,key,label,cart,Discount::None)
+    }
+    pub(crate) fn hold_discounted(&self,s:&Session,key:Option<HeldKey>,label:&str,cart:&[CartLine],discount:Discount)->Result<i64,String>{
         auth::check(&self.0,s,&[Role::Manager,Role::Staff])?;
         let label=label.trim();
         if label.chars().count()>60||label.chars().any(char::is_control){return Err("Tên đơn giữ tối đa 60 ký tự.".into());}
-        let (count,total)=totals(cart)?;
-        let json=serde_json::to_string(cart).map_err(|_|"Không lưu được giỏ.")?;
+        let (count,gross)=totals(cart)?;
+        let total=discount.price(gross)?.due;
+        let json=serde_json::to_string(&SavedCart::WithDiscount{cart:cart.to_vec(),discount}).map_err(|_|"Không lưu được giỏ.")?;
         if let Some(key)=key {
             let n=self.0.execute("UPDATE pos_held SET label=?1,cart_json=?2,item_count=?3,total=?4,
                 revision=revision+1,updated_at=CURRENT_TIMESTAMP WHERE id=?5 AND account_id=?6 AND revision=?7",
@@ -65,13 +75,15 @@ impl Orders{
         query.query_map([s.id()],|r|Ok(HeldRow{id:r.get(0)?,name:r.get(1)?,time:r.get(2)?,count:r.get(3)?,total:r.get(4)?}))
             .map_err(sql)?.collect::<Result<_,_>>().map_err(sql)
     }
-    pub(crate) fn open_held(&self,s:&Session,id:i64)->Result<(HeldKey,String,Vec<CartLine>),String>{
+    pub(crate) fn open_held(&self,s:&Session,id:i64)->Result<(HeldKey,String,Vec<CartLine>,Discount),String>{
         auth::check(&self.0,s,&[Role::Manager,Role::Staff])?;
         let (rev,label,json)=self.0.query_row("SELECT revision,label,cart_json FROM pos_held WHERE id=?1 AND account_id=?2",params![id,s.id()],
             |r|Ok((r.get::<_,i64>(0)?,r.get::<_,String>(1)?,r.get::<_,String>(2)?))).optional().map_err(sql)?.ok_or(CHANGED)?;
-        let cart:Vec<CartLine>=serde_json::from_str(&json).map_err(|_|"Không đọc được giỏ đã lưu.")?;
-        totals(&cart)?;
-        Ok((HeldKey{id,rev},label,cart))
+        let data:SavedCart=serde_json::from_str(&json).map_err(|_|"Không đọc được giỏ đã lưu.")?;
+        let (cart,discount)=match data{SavedCart::Legacy(cart)=>(cart,Discount::None),SavedCart::WithDiscount{cart,discount}=>(cart,discount)};
+        let (_,gross)=totals(&cart)?;
+        discount.price(gross)?;
+        Ok((HeldKey{id,rev},label,cart,discount))
     }
 }
 
@@ -89,17 +101,20 @@ mod tests{
         let item=db.products(&staff).unwrap().into_iter().find(|p|p.code=="CF02").unwrap();
         let cart=vec![CartLine{item,count:2,options:Options{size:2,sugar:30,ice:100,toppings:1,note:"Ít bọt".into()}}];
         let id=db.hold(&staff,None,"Khách Lan",&cart).unwrap();
+        // Older installs persisted a bare JSON array; reopen it without a discount.
+        db.0.execute("UPDATE pos_held SET cart_json=?1 WHERE id=?2",
+            params![serde_json::to_string(&cart).unwrap(),id]).unwrap();
         assert!(db.held_list(&manager).unwrap().is_empty());
         assert!(db.open_held(&manager,id).is_err());
         assert!(db.receipts(&staff).unwrap().is_empty());
         assert_eq!(db.active_cash(&staff).unwrap(),None);
         drop(db);
         let mut db=Orders::open(Some(&path)).unwrap();
-        let (old,label,saved)=db.open_held(&staff,id).unwrap();
+        let (old,label,saved,_)=db.open_held(&staff,id).unwrap();
         assert_eq!(label,"Khách Lan");assert_eq!(saved,cart);
         db.hold(&staff,Some(old),"Đã cập nhật",&saved).unwrap();
         assert!(db.checkout_tendered(&staff,&saved,Payment::Cash,None,Some(old)).is_err());
-        let (key,_,saved)=db.open_held(&staff,id).unwrap();
+        let (key,_,saved,_)=db.open_held(&staff,id).unwrap();
         assert!(db.checkout_tendered(&staff,&saved,Payment::Cash,Some(1),Some(key)).is_err());
         let mut changed=saved[0].item.clone(); changed.prices[2]+=1_000;
         db.save_product(&manager,true,&changed).unwrap();
@@ -111,7 +126,7 @@ mod tests{
         assert!(db.checkout_tendered(&staff,&saved,Payment::Cash,None,Some(key)).is_err());
         assert_eq!(db.receipts(&staff).unwrap().len(),1);
         let second=db.hold(&staff,None,"Đơn hủy",&cart).unwrap();
-        let (key,_,_) = db.open_held(&staff,second).unwrap();
+        let (key,_,_,_) = db.open_held(&staff,second).unwrap();
         assert!(db.void_cart(&staff,&cart,"",Some(key)).is_err());
         db.void_cart(&staff,&cart,"Khách đổi ý",Some(key)).unwrap();
         assert!(db.held_list(&staff).unwrap().is_empty());

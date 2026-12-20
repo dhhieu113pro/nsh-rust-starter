@@ -16,14 +16,20 @@ pub struct Slip {
 }
 
 impl Slip {
+    #[cfg(test)]
     pub fn quote(cart: &[CartLine], staff: &str, total: i64, shop:&Shop, time:&str) -> Self {
         let lines = cart.iter().map(CartLine::details).collect::<Vec<_>>();
-        Self::build(None, staff, &lines, total, None, shop, time)
+        Self::build(None, staff, &lines, total, None, shop, time,None)
+    }
+
+    pub fn quote_priced(cart:&[CartLine],staff:&str,price:crate::discount::Price,shop:&Shop,time:&str)->Self{
+        let lines=cart.iter().map(CartLine::details).collect::<Vec<_>>();
+        Self::build(None,staff,&lines,price.due,None,shop,time,(price.saved>0).then_some((price.gross,price.saved)))
     }
 
     pub fn receipt(receipt: &Receipt) -> Self {
         let lines = if receipt.detail_lines.is_empty() { vec![receipt.items.clone()] } else { receipt.detail_lines.clone() };
-        let mut slip=Self::build(Some(receipt.id), receipt.staff.as_deref().unwrap_or("Chưa gán nhân viên"), &lines, receipt.total, Some(receipt.payment.label()), &receipt.shop, &receipt.time);
+        let mut slip=Self::build(Some(receipt.id), receipt.staff.as_deref().unwrap_or("Chưa gán nhân viên"), &lines, receipt.total, Some(receipt.payment.label()), &receipt.shop, &receipt.time,receipt.discount);
         if let Some((received,change))=receipt.cash {
             slip.lines.extend(wrap(&format!("Khách đưa: {}",dong(received))));
             slip.lines.extend(wrap(&format!("Tiền thối: {}",dong(change))));
@@ -35,7 +41,7 @@ impl Slip {
         slip
     }
 
-    fn build(id: Option<i64>, staff: &str, entries: &[String], total: i64, payment: Option<&str>, shop:&Shop, time:&str) -> Self {
+    fn build(id: Option<i64>, staff: &str, entries: &[String], total: i64, payment: Option<&str>, shop:&Shop, time:&str, discount:Option<(i64,i64)>) -> Self {
         let paid = id.is_some();
         let title = if paid { "PHIẾU ĐÃ THANH TOÁN" } else { "PHIẾU TẠM TÍNH" };
         let mut lines = wrap(&shop.name);
@@ -52,6 +58,10 @@ impl Slip {
             lines.push(String::new());
         }
         lines.push("-".repeat(COLS));
+        if let Some((gross,saved))=discount{
+            lines.extend(wrap(&format!("Tiền hàng: {}",dong(gross))));
+            lines.extend(wrap(&format!("Giảm giá: {}",dong(saved))));
+        }
         lines.extend(wrap(&format!("TỔNG: {}",dong(total))));
         if let Some(p) = payment {
             lines.extend(wrap(p));

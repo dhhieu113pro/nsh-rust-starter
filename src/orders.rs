@@ -1,3 +1,4 @@
+use crate::discount::Discount;
 use crate::customize::{CartLine, Options, SIZES};
 use crate::{catalog::{self,Product,Topping},menu::Category};
 use crate::auth::{self,Account,Role,Session};
@@ -48,7 +49,7 @@ impl Default for Shop {
 #[derive(Clone,Debug,PartialEq,Eq)]
 pub struct Refund { pub reason:String,pub actor:String,pub time:String }
 #[derive(Clone,Debug,PartialEq,Eq)]
-pub struct Receipt { pub refund:Option<Refund>, pub cash:Option<(i64,i64)>, pub id:i64,pub items:String,pub total:i64,pub payment:Payment,pub staff:Option<String>, pub detail_lines:Vec<String>, pub shop:Shop, pub time:String }
+pub struct Receipt { pub discount:Option<(i64,i64)>, pub refund:Option<Refund>, pub cash:Option<(i64,i64)>, pub id:i64,pub items:String,pub total:i64,pub payment:Payment,pub staff:Option<String>, pub detail_lines:Vec<String>, pub shop:Shop, pub time:String }
 
 pub struct Orders(pub(crate) Connection);
 
@@ -112,6 +113,7 @@ impl Orders {
         auth::schema(&conn)?;
         catalog::schema(&mut conn)?;
         crate::operations::schema(&conn)?;
+        crate::discount::schema(&conn)?;
         crate::held::schema(&conn)?;
         Ok(Self(conn))
     }
@@ -228,8 +230,9 @@ impl Orders {
         auth::check(&self.0,s,&Role::ALL)?;
         let current=Self::read_shop(&self.0)?;
         let mut q=self.0.prepare("SELECT o.id,o.item,o.unit_price,p.payment,COALESCE(h.cashier,u.name),
-            h.shop_name,h.phone,strftime('%d/%m/%Y %H:%M:%S',p.placed_at,'+7 hours'), rf.reason,rf.actor_name,strftime('%d/%m/%Y %H:%M',rf.recorded_at,'+7 hours'), c.tendered,c.change_due
+            h.shop_name,h.phone,strftime('%d/%m/%Y %H:%M:%S',p.placed_at,'+7 hours'), rf.reason,rf.actor_name,strftime('%d/%m/%Y %H:%M',rf.recorded_at,'+7 hours'), c.tendered,c.change_due,d.gross,d.saved
             FROM pos_sales p JOIN orders o ON o.id=p.order_id
+            LEFT JOIN pos_sale_discounts d ON d.order_id=p.order_id
             LEFT JOIN pos_refunds rf ON rf.order_id=p.order_id
             LEFT JOIN pos_cash_received c ON c.order_id=p.order_id
             LEFT JOIN pos_bill_header h ON h.order_id=p.order_id
@@ -244,6 +247,7 @@ impl Orders {
             staff:r.get(4)?,detail_lines:Vec::new(),
             refund:match r.get::<_,Option<String>>(8)?{Some(reason)=>Some(Refund{reason,actor:r.get(9)?,time:r.get(10)?}),None=>None},
             cash:match r.get::<_,Option<i64>>(11)?{Some(tendered)=>Some((tendered,r.get(12)?)),None=>None},
+            discount:match r.get::<_,Option<i64>>(13)?{Some(gross)=>Some((gross,r.get(14)?)),None=>None},
             shop:Shop{name:r.get::<_,Option<String>>(5)?.unwrap_or_else(||current.name.clone()),
                 phone:r.get::<_,Option<String>>(6)?.unwrap_or_else(||current.phone.clone())},
             time:r.get::<_,Option<String>>(7)?.unwrap_or_else(||"Không rõ".into())
@@ -264,7 +268,12 @@ impl Orders {
     pub fn checkout_custom_as(&mut self,s:&Session,cart:&[CartLine],payment:Payment)->Result<i64,String>{
         self.checkout_tendered(s,cart,payment,None,None)
     }
+    #[cfg(test)]
     pub fn checkout_tendered(&mut self,s:&Session,cart:&[CartLine],payment:Payment,tendered:Option<i64>,held:Option<crate::held::HeldKey>)->Result<i64,String>{
+        self.checkout_discounted(s,cart,payment,tendered,held,Discount::None)
+    }
+    pub(crate) fn checkout_discounted(&mut self,s:&Session,cart:&[CartLine],payment:Payment,tendered:Option<i64>,
+        held:Option<crate::held::HeldKey>,discount:Discount)->Result<i64,String>{
         auth::check(&self.0,s,&[Role::Manager,Role::Staff])?;
         if cart.len()>100 || cart.iter().any(|l|!l.options.valid(&l.item)) {
             return Err("Tùy chọn món không hợp lệ.".into());
@@ -283,19 +292,19 @@ impl Orders {
         }
         let lines=cart.iter().map(|l| SaleLine {code:&l.item.code,name:&l.item.name,
             quantity:i64::from(l.count),price:l.options.price(&l.item)}).collect::<Vec<_>>();
-        self.checkout_impl(&lines,payment,Some(s),Some(cart),tendered,held)
+        self.checkout_impl(&lines,payment,Some(s),Some(cart),tendered,held,discount)
     }
 
     #[cfg(test)]
     pub fn checkout_as(&mut self,s:&Session,lines:&[SaleLine<'_>],payment:Payment)->Result<i64,String>{
         auth::check(&self.0,s,&[Role::Manager,Role::Staff])?;
-        self.checkout_impl(lines,payment,Some(s),None,None,None)
+        self.checkout_impl(lines,payment,Some(s),None,None,None,Discount::None)
     }
     #[cfg(test)]
     fn checkout(&mut self,lines:&[SaleLine<'_>],payment:Payment)->Result<i64,String>{
-        self.checkout_impl(lines,payment,None,None,None,None)
+        self.checkout_impl(lines,payment,None,None,None,None,Discount::None)
     }
-    fn checkout_impl(&mut self, lines: &[SaleLine<'_>], payment: Payment, session:Option<&Session>, custom:Option<&[CartLine]>, tendered:Option<i64>, held:Option<crate::held::HeldKey>) -> Result<i64, String> {
+    fn checkout_impl(&mut self, lines: &[SaleLine<'_>], payment: Payment, session:Option<&Session>, custom:Option<&[CartLine]>, tendered:Option<i64>, held:Option<crate::held::HeldKey>, discount:Discount) -> Result<i64, String> {
         if lines.is_empty() { return Err("Giỏ hàng đang trống.".into()); }
         let mut total = 0_i64;
         for line in lines {
@@ -304,7 +313,8 @@ impl Orders {
             }
             total = total.checked_add(line.price.checked_mul(line.quantity).ok_or("Tổng tiền quá lớn.")?).ok_or("Tổng tiền quá lớn.")?;
         }
-        if total > 1_000_000_000 { return Err("Tổng tiền quá lớn.".into()); }
+        let price=discount.price(total)?;
+        let total=price.due;
         let cash_received=match payment{
             Payment::Cash=>{
                 let received=tendered.unwrap_or(total);
@@ -319,6 +329,10 @@ impl Orders {
         tx.execute("INSERT INTO orders(customer,item,quantity,unit_price,status) VALUES(?1,?2,1,?3,2)", params!["Khách tại quầy",summary,total]).map_err(|e| e.to_string())?;
         let id = tx.last_insert_rowid();
         tx.execute("INSERT INTO pos_sales(order_id,payment) VALUES(?1,?2)", params![id,payment.key()]).map_err(|e| e.to_string())?;
+        if let Some((kind,value))=discount.fields(){
+            tx.execute("INSERT INTO pos_sale_discounts(order_id,kind,value,gross,saved) VALUES(?1,?2,?3,?4,?5)",
+                params![id,kind,value,price.gross,price.saved]).map_err(|e|e.to_string())?;
+        }
         if let Some((received,change))=cash_received{
             tx.execute("INSERT INTO pos_cash_received(order_id,tendered,change_due) VALUES(?1,?2,?3)",params![id,received,change]).map_err(|e|e.to_string())?;
         }
