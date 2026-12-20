@@ -9,12 +9,12 @@ const BG:u32=0xeaf3fa;
 const WHITE:u32=0xffffff;
 
 fn label(value:impl Into<SharedString>, size:f32)->impl IntoElement {
-    text(value.into()).text_size(px(size)).text_color(rgb(NAVY))
+    text(value.into()).text_size(px(size)).text_color(crate::theme::foreground(NAVY))
 }
 fn choice(id:&str,t:&str,primary:bool,action:impl Fn()+'static)->impl IntoElement {
-    button().test_id(id).min_h(px(44.)).rounded(px(12.)).px(px(12.)).py(px(6.))
-        .bg(rgb(if primary{BLUE}else{WHITE})).on_press(action)
-        .child(text(t.to_string()).text_size(px(14.)).font_weight(FontWeight::BOLD).text_color(rgb(if primary{WHITE}else{NAVY})))
+    button().test_id(id).accessibility_label(Some(t.to_owned().into())).min_h(px(44.)).rounded(px(12.)).px(px(12.)).py(px(6.)).items_center().justify_center()
+        .bg(crate::theme::surface(if primary{BLUE}else{WHITE})).on_press(action)
+        .child(crate::icons::content(id,t.to_owned().into(),if primary{WHITE}else{NAVY},14.))
 }
 
 pub fn settings(db:Stored<Orders>,s:Stored<Session>)->AnyElement{
@@ -26,9 +26,9 @@ pub fn settings(db:Stored<Orders>,s:Stored<Session>)->AnyElement{
     let shop=db.with(|d|d.shop(&s.get())).unwrap_or_default();
     let store_name=signal(shop.name);let phone=signal(shop.phone);
     let field=|id:&str, hint:&str,value:Signal<String>|
-        input().test_id(id).placeholder(hint.to_string()).value(move||value.get())
+        input().text_color(crate::theme::foreground(0x13253c)).placeholder_color(crate::theme::hint(0x52677d)).test_id(id).placeholder(hint.to_string()).value(move||value.get())
             .on_change(move|v:&str|value.set(v.to_string())).min_h(px(44.)).px(px(10.)).rounded(px(10.))
-            .bg(rgb(WHITE)).text_color(rgb(NAVY));
+            .bg(crate::theme::surface(WHITE)).text_color(crate::theme::foreground(NAVY));
     view().gap(px(9.)).child(label("Thông tin trên phiếu",20.))
         .child(field("shop-name","Tên cửa hàng",store_name))
         .child(field("shop-phone","Số điện thoại cửa hàng",phone))
@@ -87,15 +87,50 @@ impl PrintState {
     }
 }
 
-/// Read-only preview. No command is sent by opening, changing or closing it.
-pub fn preview(selected:Signal<Option<Slip>>,slip:Slip)->AnyElement {
+fn paper_row(row:printing::Row)->AnyElement {
+    use printing::Style::*;
+    if row.style==Rule {
+        return view().py(px(5.)).child(view().h(px(1.)).bg(rgb(0xc1c9ce))).into_element();
+    }
+    let (size,bold,center)=match row.style {
+        Brand=>(21.,true,true), Title=>(14.,true,true), Center=>(11.,false,true),
+        Item=>(15.,true,false), Total=>(19.,true,false), Caption=>(10.,true,false),
+        Detail=>(12.,false,false), _=>(13.,false,false),
+    };
+    let color=if matches!(row.style,Center|Detail|Caption){0x526172}else{0x172536};
+    let cell=move|s:String,heavy:bool|{
+        let t=text(s).text_color(rgb(color)).text_size(px(size));
+        if heavy{t.font_weight(FontWeight::BOLD)}else{t}
+    };
+    if center {
+        view().items_center().py(px(1.)).child(cell(row.left,bold)).into_element()
+    }else{
+        view().flex_row().items_center().gap(px(6.))
+            .py(px(if matches!(row.style,Total|Item){3.}else{0.}))
+            .child(view().flex_1().min_w(px(0.)).child(cell(row.left,bold)))
+            .child((!row.right.is_empty()).then(||cell(row.right,bold||row.style==Amount)))
+            .into_element()
+    }
+}
+
+fn preview_action(id:&str,title:&'static str,icon:crate::icons::Icon,primary:bool,go:impl Fn()+'static)->AnyElement {
+    let fg=if primary{WHITE}else{NAVY};
+    let items=view().items_center().justify_center();
+    let items=if window().width.0<365.{items.gap(px(1.))}else{items.flex_row().gap(px(5.))};
+    button().test_id(id).accessibility_label(Some(title.into())).h(px(48.)).min_w(px(0.))
+        .rounded(px(12.)).bg(crate::theme::surface(if primary{BLUE}else{WHITE})).items_center().justify_center()
+        .active(|s|s.opacity(0.75)).on_press(go)
+        .child(items.child(icon.draw(fg,19.)).child(text(title).text_size(px(13.)).font_weight(FontWeight::BOLD).text_color(crate::theme::foreground(fg))))
+        .into_element()
+}
+
+/// Only the explicit print action sends a job.
+pub fn preview(selected:Signal<Option<Slip>>,slip:Slip,send:impl Fn(Slip)+'static)->AnyElement {
+    use crate::icons::Icon;
     let raster=signal(false);
-    let title=slip.title;
     let paper=stored(slip);
-    view().flex_1().min_h(px(0.)).gap(px(8.)).bg(rgb(BG)).p(px(9.))
-        .child(view().flex_row().justify_between().items_center().child(label(title,18.))
-            .child(choice("close-print-preview","Đóng",false,move||selected.set(None))))
-        .child(text("Xem trước · 58 mm").text_size(px(13.)))
+    view().flex_1().min_h(px(0.)).gap(px(8.)).bg(crate::theme::surface(BG)).p(px(5.))
+        .child(view().items_center().child(label("Xem trước · 58 mm",12.)))
         .child(scroll().flex_1().child(dynamic(move|| {
             if raster.get(){
                 view().w(px(240.)).self_center().bg(rgb(WHITE)).shadow_sm().child(
@@ -103,11 +138,15 @@ pub fn preview(selected:Signal<Option<Slip>>,slip:Slip)->AnyElement {
                         svg(ImageSrc::svg_markup(&markup)).w(px(240.)).h(px(h as f32*0.625)).object_fit(ResizeMode::Contain)
                     )).into_element()
             } else {
-                view().w_full().max_w(px(250.)).self_center().p(px(12.)).gap(px(2.)).bg(rgb(WHITE)).shadow_sm().child(
-                    paper.with(|p|p.lines.clone()).into_iter().map(|l|text(if l.is_empty(){" ".into()}else{l})
-                        .font_family("monospace").text_size(px(12.)).text_color(rgb(NAVY)))).into_element()
+                view().w_full().max_w(px(324.)).self_center().p(px(15.)).gap(px(3.)).bg(rgb(WHITE)).shadow_sm()
+                    .child(paper.with(|p|p.rows.clone()).into_iter().map(paper_row)).into_element()
             }
         })))
-        .child(dynamic(move||choice("bitmap-preview",if raster.get(){"Xem chữ"}else{"Xem mẫu giấy in"},false,move||raster.set(!raster.get()))))
+        .child(view().grid().grid_cols(3).gap(px(6.))
+            .child(preview_action("close-print-preview","Đóng",Icon::Close,false,move||selected.set(None)))
+            .child(dynamic(move||preview_action("bitmap-preview",if raster.get(){"Xem chữ"}else{"Mẫu in"},Icon::Eye,false,move||raster.set(!raster.get()))))
+            .child(preview_action("direct-prebill","In",Icon::Print,true,move||{
+                if let Some(current)=selected.get(){send(current);selected.set(None);}
+            })))
         .into_element()
 }

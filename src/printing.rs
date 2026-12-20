@@ -9,86 +9,158 @@ const CELL_W: usize = 12;
 const CELL_H: usize = 25;
 const LINE_H: usize = 28;
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Style { Brand, Title, Center, Body, Caption, Item, Detail, Amount, Total, Rule }
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Row {
+    pub style: Style,
+    pub left: String,
+    pub right: String,
+}
+
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Slip {
     pub title: &'static str,
-    pub lines: Vec<String>,
+    pub rows: Vec<Row>,
 }
 
+use crate::orders::ReceiptItem;
+use Style::*;
+
 impl Slip {
+    fn row(&mut self, style:Style, left:impl Into<String>, right:impl Into<String>) {
+        self.rows.push(Row{style,left:left.into(),right:right.into()});
+    }
+    fn line(&mut self,style:Style,s:impl Into<String>) {self.row(style,s,"");}
+    fn amount(&mut self,label:&str,n:i64){self.row(Amount,label,dong(n));}
+
     #[cfg(test)]
-    pub fn quote(cart: &[CartLine], staff: &str, total: i64, shop:&Shop, time:&str) -> Self {
-        let lines = cart.iter().map(CartLine::details).collect::<Vec<_>>();
-        Self::build(None, staff, &lines, total, None, shop, time,None)
+    pub fn lines(&self)->Vec<String>{
+        self.rows.iter().map(|r|if r.right.is_empty(){r.left.clone()}else{format!("{} {}",r.left,r.right)}).collect()
+    }
+
+    #[cfg(test)]
+    pub fn quote(cart:&[CartLine],staff:&str,total:i64,shop:&Shop,time:&str)->Self {
+        Self::quote_priced(cart,staff,crate::discount::Price{gross:total,saved:0,due:total},shop,time)
     }
 
     pub fn quote_priced(cart:&[CartLine],staff:&str,price:crate::discount::Price,shop:&Shop,time:&str)->Self{
-        let lines=cart.iter().map(CartLine::details).collect::<Vec<_>>();
-        Self::build(None,staff,&lines,price.due,None,shop,time,(price.saved>0).then_some((price.gross,price.saved)))
-    }
-
-    pub fn receipt(receipt: &Receipt) -> Self {
-        let lines = if receipt.detail_lines.is_empty() { vec![receipt.items.clone()] } else { receipt.detail_lines.clone() };
-        let mut slip=Self::build(Some(receipt.id), receipt.staff.as_deref().unwrap_or("Chưa gán nhân viên"), &lines, receipt.total, Some(receipt.payment.label()), &receipt.shop, &receipt.time,receipt.discount);
-        if let Some((received,change))=receipt.cash {
-            slip.lines.extend(wrap(&format!("Khách đưa: {}",dong(received))));
-            slip.lines.extend(wrap(&format!("Tiền thối: {}",dong(change))));
-        }
-        if let Some(refund)=&receipt.refund {
-            slip.lines.insert(2,"ĐÃ HOÀN TIỀN".into());
-            slip.lines.extend(wrap(&format!("Đã hoàn: {} · {}",dong(receipt.total),refund.time)));
-        }
+        let mut slip=Self::header(shop,None,staff,time);
+        slip.line(Title,"CHƯA THANH TOÁN");
+        slip.items(cart.iter().map(ReceiptItem::from),"");
+        slip.totals(price.due,(price.saved>0).then_some((price.gross,price.saved)));
+        slip.line(Rule,"");
+        slip.line(Center,"Vui lòng kiểm tra lại đơn.");
         slip
     }
 
-    fn build(id: Option<i64>, staff: &str, entries: &[String], total: i64, payment: Option<&str>, shop:&Shop, time:&str, discount:Option<(i64,i64)>) -> Self {
-        let paid = id.is_some();
-        let title = if paid { "PHIẾU ĐÃ THANH TOÁN" } else { "PHIẾU TẠM TÍNH" };
-        let mut lines = wrap(&shop.name);
-        lines.extend(wrap(&format!("ĐT: {}", if shop.phone.is_empty(){"Chưa cấu hình"}else{&shop.phone})));
-        lines.push(title.into());
-        lines.extend(wrap(&format!("Ngày giờ: {time}")));
-        lines.push("(GMT+7)".into());
-        if let Some(id) = id { lines.push(format!("Mã đơn #{id:04}")); }
-        else { lines.push("CHƯA THANH TOÁN".into()); }
-        lines.extend(wrap(&format!("Nhân viên: {staff}")));
-        lines.push("-".repeat(COLS));
-        for entry in entries {
-            lines.extend(wrap(entry));
-            lines.push(String::new());
+    pub fn receipt(receipt:&Receipt)->Self {
+        let mut slip=Self::header(&receipt.shop,Some(receipt.id),receipt.staff.as_deref().unwrap_or("Chưa gán nhân viên"),&receipt.time);
+        if receipt.refund.is_some(){slip.line(Title,"ĐÃ HOÀN TIỀN");}
+        slip.items(receipt.detail_lines.iter().cloned(),&receipt.items);
+        slip.totals(receipt.total,receipt.discount);
+        slip.row(Body,"Thanh toán",receipt.payment.label());
+        if receipt.card>0 {
+            if receipt.total>receipt.card {slip.amount("Tiền mặt:",receipt.total-receipt.card);}
+            slip.amount("Thẻ:",receipt.card);
+        } else if let Some((received,change))=receipt.cash {
+            slip.amount("Khách đưa:",received);
+            slip.amount("Tiền thối:",change);
         }
-        lines.push("-".repeat(COLS));
-        if let Some((gross,saved))=discount{
-            lines.extend(wrap(&format!("Tiền hàng: {}",dong(gross))));
-            lines.extend(wrap(&format!("Giảm giá: {}",dong(saved))));
+        if let Some(refund)=&receipt.refund {
+            slip.amount("Đã hoàn:",receipt.total);
+            slip.line(Detail,refund.time.clone());
         }
-        lines.extend(wrap(&format!("TỔNG: {}",dong(total))));
-        if let Some(p) = payment {
-            lines.extend(wrap(p));
-            lines.extend(wrap("Phiếu thu, không phải hóa đơn điện tử thuế."));
+        slip.line(Rule,"");
+        slip.line(Title,"Cảm ơn quý khách!");
+        slip.line(Center,"Phiếu thu, không phải hóa đơn điện tử thuế.");
+        slip
+    }
+
+    fn header(shop:&Shop,id:Option<i64>,staff:&str,time:&str)->Self {
+        let title=if id.is_some() {"PHIẾU ĐÃ THANH TOÁN"} else {"PHIẾU TẠM TÍNH"};
+        let mut slip=Self{title,rows:Vec::new()};
+        slip.line(Brand,shop.name.clone());
+        if !shop.phone.is_empty(){slip.line(Center,format!("ĐT: {}",shop.phone));}
+        slip.line(Title,title);
+        if let Some(id)=id {slip.line(Title,format!("Mã đơn #{id:04}"));}
+        slip.line(Body,format!("Ngày giờ: {time}"));
+        slip.line(Body,format!("Nhân viên: {staff}"));
+        slip
+    }
+
+    fn items(&mut self,items:impl Iterator<Item=ReceiptItem>,fallback:&str){
+        self.line(Rule,"");
+        self.row(Caption,"MÓN · SL × ĐƠN GIÁ","THÀNH TIỀN");
+        let mut empty=true;
+        for (i,item) in items.enumerate(){
+            empty=false;
+            self.line(Item,format!("{}. {}",i+1,item.name));
+            self.row(Amount,format!("{} × {}",item.qty,dong(item.price)),dong(item.qty*item.price));
+            self.line(Detail,item.options);
+            if !item.note.is_empty(){self.line(Detail,format!("Ghi chú: {}",item.note));}
         }
-        Self {title,lines}
+        if empty {self.line(Body,fallback);}
+        self.line(Rule,"");
+    }
+    fn totals(&mut self,total:i64,discount:Option<(i64,i64)>){
+        if let Some((gross,saved))=discount {
+            self.amount("Tiền hàng:",gross);
+            self.amount("Giảm giá:",saved);
+        }
+        self.row(Total,"TỔNG:",dong(total));
     }
 
     fn raster(&self) -> (usize, Vec<u8>) {
-        let height = (self.lines.len()+1)*LINE_H;
-        let mut bytes = vec![0u8; height*STRIDE];
-        let glyphs = glyphs();
-        for (line, s) in self.lines.iter().enumerate() {
-            for (i,ch) in s.chars().take(COLS).enumerate() {
-                let glyph = glyphs.get(&ch).or_else(||glyphs.get(&'?')).unwrap();
-                for (y,row) in glyph.iter().enumerate() {
-                    for x in 0..CELL_W {
-                        if row & (1 << (CELL_W-1-x)) != 0 {
-                            let col = 12+i*CELL_W+x;
-                            let py = LINE_H/2+line*LINE_H+y;
-                            bytes[py*STRIDE+col/8] |= 0x80 >> (col%8);
+        let mut bytes=vec![0u8; STRIDE*12];
+        let glyphs=glyphs();
+        for row in &self.rows {
+            if row.style==Rule {
+                bytes.extend(vec![0;STRIDE*10]);
+                bytes.extend((0..STRIDE).map(|i|if (2..STRIDE-2).contains(&i){0xfc}else{0}));
+                bytes.extend(vec![0;STRIDE*10]);
+                continue;
+            }
+            let bold=matches!(row.style,Style::Brand|Title|Item|Total|Caption);
+            let centered=matches!(row.style,Style::Brand|Title|Center);
+            let mut lines=wrap(&row.left);
+            if !row.right.is_empty() {
+                let w=row.right.chars().count();
+                let last=lines.last_mut().unwrap();
+                if last.chars().count()+w<COLS {
+                    last.push_str(&" ".repeat(COLS-w-last.chars().count()));
+                    last.push_str(&row.right);
+                } else {
+                    lines.push(format!("{:>COLS$}",row.right));
+                }
+            }
+            if matches!(row.style,Item|Title|Total){bytes.extend(vec![0;STRIDE*6]);}
+            for s in lines {
+                let width=s.chars().count()*CELL_W;
+                let sx=if row.style==Style::Brand && width<=180 {2}else{1};
+                let sy=if matches!(row.style,Style::Brand|Total){2}else{1};
+                let start=if centered {(WIDTH-width*sx)/2}else{12};
+                let offset=bytes.len();
+                bytes.resize(offset+LINE_H*sy*STRIDE,0);
+                for (i,ch) in s.chars().enumerate(){
+                    let glyph=glyphs.get(&ch).unwrap_or(&glyphs[&'?']);
+                    for (y,bits) in glyph.iter().enumerate(){
+                        for x in 0..CELL_W {
+                            if bits & (1 << (CELL_W-1-x)) == 0 {continue;}
+                            let col=start+(i*CELL_W+x)*sx;
+                            for dy in 0..sy {
+                                for px in col..col+sx+usize::from(bold) {
+                                    bytes[offset+(y*sy+dy)*STRIDE+px/8] |= 0x80 >> (px%8);
+                                }
+                            }
                         }
                     }
                 }
             }
         }
-        (height,bytes)
+        bytes.extend(vec![0;STRIDE*12]);
+        (bytes.len()/STRIDE,bytes)
     }
 
     pub fn simulated_strips(&self) -> Vec<(String,usize)> {
@@ -192,7 +264,7 @@ mod tests {
         db.set_shop(&manager,name,phone).unwrap();
         let (shop,ts)=db.quote_header(&staff).unwrap();
         let quote=Slip::quote(std::slice::from_ref(&item),staff.name(),39_000,&shop,&ts);
-        assert!(quote.lines.contains(&"CHƯA THANH TOÁN".into()));
+        assert!(quote.lines().contains(&"CHƯA THANH TOÁN".into()));
         let bytes=quote.escpos();
         assert!(db.receipts(&manager).unwrap().is_empty());
         assert!(!quote.simulated_strips().is_empty());
@@ -205,12 +277,12 @@ mod tests {
         assert_ne!(original.time,"Không rõ");
         assert_eq!(original.time.len(),19);
         let bill=Slip::receipt(&original);
-        assert!(bill.lines.contains(&name.into()));
-        assert!(bill.lines.contains(&format!("ĐT: {phone}")));
-        assert!(bill.lines.contains(&"Nhân viên: Lan".into()));
-        assert!(bill.lines.contains(&"PHIẾU ĐÃ THANH TOÁN".into()));
-        assert!(bill.lines.contains(&"Mã đơn #0001".into()));
-        assert!(bill.lines.contains(&"Ghi chú: Để riêng topping".into()));
+        assert!(bill.lines().contains(&name.into()));
+        assert!(bill.lines().contains(&format!("ĐT: {phone}")));
+        assert!(bill.lines().contains(&"Nhân viên: Lan".into()));
+        assert!(bill.lines().contains(&"PHIẾU ĐÃ THANH TOÁN".into()));
+        assert!(bill.lines().contains(&"Mã đơn #0001".into()));
+        assert!(bill.lines().contains(&"Ghi chú: Để riêng topping".into()));
         assert_ne!(bill.escpos(),bytes);
         assert_eq!(db.receipts(&manager).unwrap().len(),1);
         assert_eq!(db.printer(&staff).unwrap(),None);

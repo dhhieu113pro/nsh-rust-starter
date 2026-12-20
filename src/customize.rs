@@ -1,4 +1,4 @@
-use crate::{catalog::Product,menu::Category,orders::dong};
+use crate::{catalog::Product,orders::dong};
 
 pub const TOPPINGS: [(&str, i64); 4] = [
     ("Trân châu", 5_000), ("Thạch dừa", 5_000), ("Kem sữa", 7_000), ("Thêm trứng", 7_000),
@@ -19,17 +19,34 @@ impl Default for Options {
 }
 impl Options {
     pub fn valid(&self, item:&Product) -> bool {
-        item.active && self.size < SIZES.len() && LEVELS.contains(&self.sugar) && LEVELS.contains(&self.ice)
+        item.active && item.sells_size(self.size) && LEVELS.contains(&self.sugar) && LEVELS.contains(&self.ice)
             && (self.toppings & !item.mask()) == 0 && self.note.chars().count() <= 200
     }
     pub fn price(&self, item:&Product) -> i64 {
         item.prices[self.size] + item.toppings.iter().filter(|t|self.toppings & (1_i64<<t.id)!=0).map(|t|t.price).sum::<i64>()
     }
-    pub fn description(&self,item:&Product)->String {
-        let mut parts=vec![format!("Size {}",SIZES[self.size])];
-        if item.category!=Category::Food {parts.push(format!("Đường {}% · Đá {}%",self.sugar,self.ice));}
-        parts.extend(item.toppings.iter().filter(|t|self.toppings&(1_i64<<t.id)!=0).map(|t|t.name.clone()));
+    pub fn unit_label(&self,item:&Product)->String {
+        let name=&item.size_names[self.size];
+        if SIZES.contains(&name.as_str()) || item.category.has_sugar_ice() ||
+            item.size_names.iter().all(|v|v.parse::<u16>().is_ok()) {
+            format!("Size {name}")
+        } else {
+            name.clone()
+        }
+    }
+    pub fn base_description(&self,item:&Product)->String {
+        let mut parts=vec![self.unit_label(item)];
+        if item.category.has_sugar_ice() {parts.push(format!("Đường {}% · Đá {}%",self.sugar,self.ice));}
         parts.join(" · ")
+    }
+    pub fn topping_names(&self,item:&Product)->String {
+        item.toppings.iter().filter(|t|self.toppings&(1_i64<<t.id)!=0)
+            .map(|t|t.name.as_str()).collect::<Vec<_>>().join(" · ")
+    }
+    pub fn description(&self,item:&Product)->String {
+        let base=self.base_description(item);
+        let toppings=self.topping_names(item);
+        if toppings.is_empty(){base}else{format!("{base} · {toppings}")}
     }
 }
 #[derive(Clone, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]

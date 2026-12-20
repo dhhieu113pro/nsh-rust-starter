@@ -56,6 +56,32 @@ mod tests {
         assert!(Discount::Amount(-1).price(100).is_err());
     }
     #[test]
+    fn fixed_transfer_and_fully_discounted_cash_keep_drawer_unchanged() {
+        let mut db = Orders::open(None).unwrap();
+        let manager = db.initialize("Manager", "193527").unwrap();
+        let item = db.products(&manager).unwrap().into_iter()
+            .find(|p| p.code == "CF03").unwrap();
+        let cart = [CartLine { item, count: 2, options: Options::default() }];
+
+        let transfer = db.checkout_discounted(
+            &manager, &cart, Payment::Transfer, None, None, Discount::Amount(5_000),
+        ).unwrap();
+        let receipt = db.paid_receipt(&manager, transfer).unwrap();
+        assert_eq!(receipt.total, 65_000);
+        assert_eq!(receipt.discount, Some((70_000, 5_000)));
+        assert_eq!(receipt.cash, None);
+
+        let free = db.checkout_discounted(
+            &manager, &cart, Payment::Cash, Some(0), None, Discount::Percent(100),
+        ).unwrap();
+        let receipt = db.paid_receipt(&manager, free).unwrap();
+        assert_eq!(receipt.total, 0);
+        assert_eq!(receipt.discount, Some((70_000, 70_000)));
+        assert_eq!(receipt.cash, Some((0, 0)));
+        assert_eq!(db.active_cash(&manager).unwrap(), Some((0, 0)));
+    }
+
+    #[test]
     fn receipts_refunds_and_shift_use_actual_amount(){
         let dir=tempfile::tempdir().unwrap();
         let path=dir.path().join("discount.sqlite");
@@ -85,7 +111,7 @@ mod tests {
         assert_eq!(r.cash,Some((35_000,3_500)));
         assert_eq!(r.discount,Some((35_000,3_500)));
         assert!(r.refund.is_some());
-        let lines=Slip::receipt(&r).lines;
+        let lines=Slip::receipt(&r).lines();
         assert!(lines.iter().any(|l|l=="Tiền hàng: 35.000 ₫"));
         assert!(lines.iter().any(|l|l=="Giảm giá: 3.500 ₫"));
         assert!(lines.iter().any(|l|l=="TỔNG: 31.500 ₫"));

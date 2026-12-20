@@ -2,20 +2,38 @@
 
 Ứng dụng thử quản lý đơn hàng, lấy cảm hứng từ hệ thống quản lý order của Bàn Cờ Số. UI viết bằng Rust với Native Shell; dữ liệu lưu bằng SQLite trên thiết bị, không gửi lên máy chủ. Repo này không thay đổi Vie-app.
 
-- Quầy bán hàng: lưới 10 món mẫu, tìm bằng tên/mã kể cả không dấu, lọc nhóm, giỏ nhiều món.
-- Xác nhận đã nhận tiền mặt hoặc chuyển khoản; lưu giao dịch và giá từng món trong một transaction SQLite. Không kết nối ngân hàng hay tự xác minh QR.
+- Tìm sản phẩm theo tên hoặc mã, lọc theo danh mục, chỉnh sửa giá và hình ảnh.
+- Nhận tiền mặt, chuyển khoản/QR, thẻ hoặc tiền mặt kết hợp thẻ. Ứng dụng ghi nhận số tiền do thu ngân xác nhận và không kết nối ngân hàng hay máy quẹt thẻ.
 - Hóa đơn quầy đã thanh toán chỉ đọc lại; bản phân quyền không mở form sửa đơn cũ.
 - Tự tính thành tiền bằng số nguyên VND.
 - Đổi trạng thái, lọc đơn theo trạng thái và mở lại dữ liệu đã lưu.
 - Chưa có đồng bộ, xuất báo cáo hay kết nối Google Sheets. Không dùng dữ liệu khách thật để thử bản demo.
 
-## Phân quyền SQLite (bản thử 0.4)
+## Cửa hàng cá nhân
 
-- Lần đầu thiết lập một Quản lý bằng PIN sáu số, không có PIN mặc định. Quản lý tạo tài khoản Nhân viên/Kế toán. PIN chỉ lưu dưới dạng mã băm Argon2id; lỗi liên tiếp bị tạm khóa.
-- Nhân viên bán hàng và chỉ thấy các khoản đã thu thuộc ca đang mở của mình; có thể kết ca. Quản lý xem tất cả hóa đơn đã thu và mở quầy. Kế toán xem tổng đối soát, tiền mặt/chuyển khoản; không bán hàng, quản lý tài khoản hay kết ca.
-- Đơn cũ không gán nhân viên vẫn nằm trong tổng đã thu của quản lý/kế toán, không tự gán vào ca. Đơn thủ công không có thanh toán không tính doanh thu.
+1. Lần đầu mở ứng dụng, nhập tên cửa hàng và chọn một trong 12 ngành hàng hoặc **Khác**.
+2. **Xem mô phỏng** cho phép bán thử, chỉnh sản phẩm và xem báo cáo của 3 ngày mẫu. Chọn **Dùng danh mục này** để giữ danh mục, sản phẩm, giá, hình ảnh, size và topping đã lưu. Đơn thử, doanh thu và các cài đặt thử được bỏ qua. Thoát mô phỏng hoặc đóng ứng dụng trước khi tạo cửa hàng sẽ không lưu thay đổi thử.
+3. **Tạo từ đầu** bắt đầu với một danh mục trống. Chọn **Sản phẩm → +** để nhập hàng.
+4. Đặt và xác nhận PIN 6 chữ số. Lần sau dùng PIN của chủ cửa hàng. Máy đã thiết lập dùng PIN quản lý hiện có, giữ nguyên giao dịch và dữ liệu cũ.
+
+**Báo cáo → Hôm nay** liệt kê hóa đơn và đơn hủy theo ngày Việt Nam. **Từ ngày đầu** cộng các giao dịch đã ghi nhận, chia theo hình thức thu tiền và hiển thị ngày có giao dịch cùng ngày hiện tại. Chạm vào ngày để xem chi tiết. Tiền hoàn được trừ vào ngày thực trả.
+
 - Đây là quyền trong ứng dụng local, không bảo vệ cơ sở dữ liệu khỏi người có quyền sửa trực tiếp file trên thiết bị. Chưa có đồng bộ, Google Sheets hoặc sao lưu Supabase.
-- `nsh test App.test.tsx` chạy logic và UI không cửa sổ. Nhánh kiểm thử Android có workflow riêng, qua Android emulator và ghi clip host native; không phải thử trên điện thoại thật hay APK phát hành.
+
+## Nhiều cửa hàng và giao diện
+
+- Nhấn biểu tượng cửa hàng trên Dashboard hoặc **Cài đặt → Cửa hàng của tôi → Thêm cửa hàng**. Chọn ngành và dùng danh mục mẫu hoặc tạo từ đầu. Các cửa hàng dùng chung PIN chủ cửa hàng trên thiết bị.
+- Mỗi cửa hàng có sản phẩm, máy in, đơn giữ, hóa đơn và báo cáo riêng. Chuyển qua lại trong cùng phiên sẽ khôi phục giỏ đang bán. Để giữ giỏ qua lần đăng xuất hoặc đóng ứng dụng, chọn **Giữ đơn** trước khi thoát.
+- Khi sao lưu, đóng ứng dụng rồi lưu cả thư mục dữ liệu có `orders.sqlite3` và các tệp `shop-*.sqlite3` bên cạnh. Tệp chính giữ danh sách cửa hàng.
+- Đổi **Sáng/Tối** ở màn hình chào mừng, đăng nhập hoặc **Cài đặt → Giao diện**. Lựa chọn dùng chung cho các cửa hàng trên máy. Giấy in vẫn có nền trắng.
+
+## Tổng quan cửa hàng
+
+- **Thực thu hôm nay** tính từ 00:00 theo giờ Việt Nam (UTC+7). Tiền bán là số đã thu sau giảm giá. Tiền hoàn trừ vào ngày thực trả cho khách, kể cả khi đơn gốc được bán hôm trước. Chạm vào cột để xem thực thu của từng khung 3 giờ.
+
+- **Giỏ đang bán** chỉ cho phép xem các giỏ chưa thanh toán tại những cửa sổ cùng dùng một cơ sở dữ liệu SQLite. Giỏ đang bán được giữ khi chuyển giữa quầy và Tổng quan. Muốn giữ qua lần đăng xuất, dùng **Giữ đơn**. Giỏ đã giữ không hiện trong danh sách giỏ đang bán cho đến khi mở lại.
+- **Đơn hôm nay** liệt kê các hóa đơn trong ngày, mới nhất trước.
+- Trang tự cập nhật mỗi 10 giây. Nút làm mới cập nhật ngay. Giỏ ở cửa sổ bị đóng đột ngột hết hạn sau 45 giây. Không có đồng bộ giữa các thiết bị.
 
 ## Chạy thử
 
@@ -23,7 +41,7 @@ Cài Rust và [NSH CLI 0.10.1](https://nsh.dev/docs/installation/), sau đó ch�
 
 ```sh
 cargo test --locked --lib
-nsh test App.test.tsx
+
 nsh package --target linux --run
 nsh package --target windows --run
 nsh package --target android --run
@@ -31,8 +49,6 @@ nsh package --target ios-simulator --run
 ```
 
 Chạy lệnh đóng gói phù hợp với máy. Linux cần GTK 4.14+ và các gói phát triển GTK (Ubuntu 24.04: `sudo apt install libgtk-4-dev`); Windows cần Visual Studio Build Tools C++; Android cần JDK, SDK, NDK; iOS Simulator cần macOS và Xcode. Bản cài lên iPhone thật cần chữ ký và provisioning profile. Đây là bản thử, chưa đưa lên store. Bản dùng SQLite native này không nhắm đến web/WASM.
-
-Test thủ công: chọn Bạc xỉu dừa (39.000 đ) và Cà phê muối (35.000 đ) → thấy 74.000 đ → xác nhận đã nhận chuyển khoản → mở lại app → xem hóa đơn trong Đơn hàng. Unit test SQLite mở lại file thật; UI test headless không thay thế test trên máy.
 
 ### Linux native
 
@@ -45,34 +61,31 @@ Gói Linux `.tar.gz` nằm trong `.nsh/out/`. Kiểm thử cửa sổ GTK trên 
 
 ### Tùy chọn món trên quầy
 
-- Nút **+** thêm nhanh: size M, đường/đá 50% cho đồ uống, không topping.
+- Nhấn **+** hoặc chạm hình sản phẩm để thêm nhanh, ưu tiên size M, S rồi L trong những size đang bán.
 - Chạm tên món hoặc **Tùy chọn** để chọn size S/M/L, topping theo nhóm món và ghi chú của khách (tối đa 200 ký tự). Chỉ đồ uống có đường và đá (30%, 50%, 100%). Có thể sửa lựa chọn trong giỏ trước khi thu tiền.
 - Các cấu hình khác nhau của cùng một món được lưu riêng. Giá và ghi chú được lưu theo từng dòng trong SQLite; hóa đơn cũ vẫn đọc được. Giá khởi tạo là giá mẫu, quản lý có thể đổi trong Thực đơn.
 
 ### In theo yêu cầu của khách
 
-- Giỏ thanh toán → **In tạm tính** gửi lệnh ngay; **Xem tạm tính** chỉ mở xem phiếu 58 mm ghi **CHƯA THANH TOÁN**. Không tạo hóa đơn hoặc ghi doanh thu.
-- Xác nhận đã thu tiền → app lưu phiếu đã thanh toán. Chỉ khi khách yêu cầu, nhân viên bấm **In hóa đơn** để in ngay, không mở màn hình khác. **Xem hóa đơn** riêng, không gửi lệnh. Có thể in lại từ doanh thu ca; kế toán chỉ đối soát.
+- Giỏ thanh toán → **In Phiếu** mở bản xem trước 58 mm ghi **CHƯA THANH TOÁN**. Chỉ khi bấm **In** trong bản xem trước, ứng dụng mới gửi lệnh in. Không tạo hóa đơn hoặc ghi doanh thu.
+- Mở **Bán hàng → Doanh thu**, chọn hóa đơn đã thu để xem hoặc in lại.
 - Mặc định **In mô phỏng**: tạo dữ liệu in và báo hoàn tất tại màn hình hiện tại, không gửi dữ liệu. Trong màn xem trước có tùy chọn xem ảnh bản in raster 58 mm từ cùng bộ dựng. Nếu có máy in ESC/POS nhận TCP raster trên LAN, quản lý có thể lưu địa chỉ IPv4 nội bộ và cổng (gợi ý 9100). Kiểm tra khả năng in raster 384 điểm theo model; không tự dò máy, không tự retry, không mở ngăn kéo. App báo gửi lệnh, không thể xác nhận giấy đã ra.
 - Phiếu thu SQLite không phải hóa đơn điện tử thuế. Khả năng gửi email/Zalo hoặc tích hợp phát hành hóa đơn điện tử không nằm trong bản này.
 
-- Quản lý → **Cửa hàng & máy in** đặt tên và số điện thoại cửa hàng. Phiếu hiển thị ngày giờ Việt Nam (GMT+7) và tên nhân viên. Với đơn đã lưu từ bản này, in lại giữ thông tin tại lúc thanh toán; đơn cũ không có thông tin cửa hàng gốc dùng thiết lập hiện tại.
+- Cài đặt → **Cửa hàng & máy in** đặt tên và số điện thoại cửa hàng. Phiếu hiển thị ngày giờ Việt Nam (GMT+7) và tên nhân viên. Với đơn đã lưu từ bản này, in lại giữ thông tin tại lúc thanh toán; đơn cũ không có thông tin cửa hàng gốc dùng thiết lập hiện tại.
 
-## Quản lý thực đơn
+## Sản phẩm
 
-- **Quản lý → Quản lý thực đơn** có hai tab: **Món** (tìm/lọc, thêm, sửa, giá S/M/L, xem trước) và **Topping** (tên, phụ thu và trạng thái). Chọn topping theo từng món. Mã món không đổi sau khi tạo; hình minh họa theo nhóm, chưa hỗ trợ ảnh tải lên.
+- Trong **Sản phẩm**, quản lý hàng bán, topping và danh mục. Nhấn tên size để bật tắt, nhấn bút hoặc hình size để đổi tên và ảnh. Mỗi sản phẩm phải có ít nhất một size đang bán.
 - Thay đổi lưu tại chỗ trong SQLite. Tạm ngừng bán sẽ ẩn khỏi quầy cho đơn mới, không làm đổi giá/tên trên các phiếu cũ. Chỉ Quản lý chỉnh sửa; Nhân viên bán hàng và Kế toán giữ nguyên quyền.
-- Chạy `nsh test Catalog.test.tsx` để kiểm tra hai cỡ màn hình. Nhánh thử nghiệm quay lại luồng trên Android emulator.
 
-### Hủy đơn, hoàn tiền và kết ca
+### Hủy đơn và hoàn tiền
 
 - Ở màn thanh toán, **Hủy đơn** lưu giỏ, lý do, người thao tác và giờ hủy. Không tạo hóa đơn đã thu tiền.
-- Với tiền mặt, nhập số tiền khách đưa để xem tiền thối, hoặc để trống nếu khách đưa đúng số tiền.
-- Sau khi đã trả tiền bên ngoài ứng dụng, quản lý vào **Xem đối soát → Hoàn toàn bộ** và ghi lý do. Chỉ được hoàn một lần. Phiếu gốc được giữ nguyên, bản in lại có ghi đã hoàn. App không khởi tạo chuyển khoản hay giao dịch qua cổng thanh toán.
-- Chọn **Kết ca** và nhập tiền lẻ đầu ca (mặc định 0) cùng số tiền đếm thực tế. Số dự kiến bằng tiền đầu ca cộng tiền mặt bán hàng trừ tiền mặt đã hoàn **trong ca của người thực hiện**. Mỗi ca là một quỹ theo phiên làm việc của tài khoản; không gộp tiền của nhiều người dùng chung két. Chuyển khoản không vào két. Kế toán xem nhật ký, không sửa.
-- Dữ liệu lưu trong SQLite. Các ca đóng trước phiên bản này không có bản đếm tiền hồi tố.
-
-Kiểm tra hồi quy: `cargo test --locked --lib`; `nsh test Operations.test.tsx`.
+- Mặc định mỗi đơn mới dùng **Chuyển khoản / QR**. Với tiền mặt, nhập số tiền khách đưa để xem tiền thối, hoặc để trống khi khách đưa đủ.
+- Ô có đuôi **.000 ₫** nhận đơn vị nghìn đồng. Nhập 50 để ghi 50.000 ₫. Chạm đuôi để chuyển sang **₫** nếu cần nhập số lẻ như 31.200 ₫. Khi đổi đơn vị, giá trị đã nhập được giữ nguyên.
+- Với **Tiền mặt + thẻ**, nhập phần tiền mặt. Ứng dụng tính phần thẻ trên tổng sau giảm giá. Quẹt thẻ trên máy riêng và xác nhận khi đã nhận đủ. Khi hoàn toàn bộ, hoàn đúng từng phần trước khi lưu. Két chỉ ghi phần tiền mặt.
+- Chỉ sau khi đã trả tiền cho khách, vào **Báo cáo → chọn ngày → chọn hóa đơn → Hoàn toàn bộ** để ghi lý do. Ứng dụng không tự chuyển tiền.
 
 ### Giữ đơn chưa thanh toán
 
@@ -80,12 +93,17 @@ Chọn **Giữ đơn** ở màn thanh toán, nhập tên gợi nhớ nếu muố
 
 Mở lại không xóa bản lưu. Chọn **Giữ đơn** lần nữa để cập nhật, hoặc thanh toán/hủy để kết thúc. Thao tác thanh toán hay hủy và xóa đơn giữ được ghi trong cùng một giao dịch SQLite; không thể thanh toán lại từ cửa sổ cũ. Đơn giữ không tính doanh thu hay quỹ tiền mặt. Khi giá hoặc tùy chọn đã đổi trong thực đơn, quầy yêu cầu chọn lại món trước khi thu tiền.
 
-E2E: `nsh test Held.test.tsx`.
+### Thao tác tại quầy
+
+- Chạm ảnh món hoặc dấu **+** để thêm một phần mặc định. Chạm tên món để chọn tùy chỉnh.
+- Khi một dòng có từ hai món, bấm biểu tượng tách cạnh bút chì. Tách một số lượng hoặc tách từng món rồi sửa ghi chú riêng.
+- **Thêm món** quay lại menu. **Giữ đơn** tự điền tên **Giữ Đơn #N** và cho phép đổi tên. **Hủy đơn** mặc định chọn **Khách đổi ý**. Có thể chọn lý do khác hoặc tự nhập trước khi xác nhận.
+- Chọn **Dashboard** để xem tổng quan, **Cài đặt → Cửa hàng & máy in** để chỉnh thông tin trên phiếu.
 
 ### Giảm giá cả đơn
 
-Tại màn thanh toán, chọn **Giảm giá**, nhập số tiền đồng hoặc phần trăm nguyên (1–100), rồi bấm **Áp dụng giảm giá**. Phần lẻ dưới 1 đồng được làm tròn xuống ở khoản giảm. Số tiền giảm không được vượt tổng tiền hàng. Có thể bỏ giảm giá trước khi thu tiền.
+Ở thanh công cụ dưới giỏ hàng, bấm **Giảm giá** để chỉnh mức giảm. Bấm nút có tên phương thức hiện tại để đổi phương thức hoặc nhập tiền khách đưa. Bấm **✓ Áp dụng** để giữ lựa chọn và đóng bảng. Nút **Xác nhận đã nhận** mới lưu giao dịch.
+
+Để giảm giá, nhập số tiền đồng hoặc phần trăm nguyên (1–100), rồi bấm **Áp dụng giảm giá**. Phần lẻ dưới 1 đồng được làm tròn xuống ở khoản giảm. Số tiền giảm không được vượt tổng tiền hàng. Có thể bỏ giảm giá trước khi thu tiền.
 
 Đơn giữ lưu mức giảm cùng giỏ. Phiếu tạm tính và phiếu đã thanh toán ghi tiền hàng, khoản giảm và tổng phải thu. Tiền thối, doanh thu, hoàn tiền và đối soát dùng số thực thu sau giảm, không dùng giá gốc. Không cộng dồn nhiều mức giảm; chưa có mã khuyến mãi hay giảm từng món.
-
-E2E: `nsh test Discount.test.tsx`.

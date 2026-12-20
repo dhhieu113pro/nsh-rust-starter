@@ -21,6 +21,13 @@ impl Session {
 }
 pub const DENIED:&str="Tài khoản này không có quyền thực hiện.";
 
+// Linked shops authenticate only through their owner's main database.
+pub(crate) fn linked_session(db:&Connection)->Result<Session,String>{
+    let name=db.query_row("SELECT name FROM local_accounts WHERE id=1 AND role='manager' AND pin_hash='linked-owner'",[],|r|r.get(0))
+        .map_err(|_|DENIED.to_owned())?;
+    Ok(Session(Account{id:1,name,role:Role::Manager}))
+}
+
 pub fn schema(db:&Connection)->Result<(),String>{
     db.execute_batch("CREATE TABLE IF NOT EXISTS local_accounts (
       id INTEGER PRIMARY KEY, name TEXT NOT NULL, role TEXT NOT NULL CHECK(role IN ('manager','staff','accountant')),
@@ -53,10 +60,14 @@ fn add(db:&Connection,name:&str,role:Role,pin:&str)->Result<Account,String>{
     Ok(Account{id:db.last_insert_rowid(),name:name.to_owned(),role})
 }
 pub fn initialize(db:&mut Connection,name:&str,pin:&str)->Result<Session,String>{
+    initialize_shop(db,name,pin,|_|Ok(()))
+}
+pub fn initialize_shop(db:&mut Connection,name:&str,pin:&str,setup:impl FnOnce(&Connection)->Result<(),String>)->Result<Session,String>{
     let tx=db.transaction_with_behavior(rusqlite::TransactionBehavior::Immediate).map_err(|e|e.to_string())?;
     let count:i64=tx.query_row("SELECT count(*) FROM local_accounts",[],|r|r.get(0)).map_err(|e|e.to_string())?;
     if count!=0{return Err(DENIED.into());}
     let account=add(&tx,name,Role::Manager,pin)?;
+    setup(&tx)?;
     tx.commit().map_err(|e|e.to_string())?;
     Ok(Session(account))
 }

@@ -45,6 +45,11 @@ pub(crate) fn consume(db:&Connection,s:&Session,key:HeldKey)->Result<(),String>{
 enum SavedCart { WithDiscount { cart:Vec<CartLine>, discount:Discount }, Legacy(Vec<CartLine>) }
 
 impl Orders{
+    pub(crate) fn next_hold_name(&self,s:&Session)->Result<String,String>{
+        auth::check(&self.0,s,&[Role::Manager,Role::Staff])?;
+        self.0.query_row("SELECT COALESCE((SELECT seq FROM sqlite_sequence WHERE name='pos_held'),0)+1",
+            [],|r|Ok(format!("Giữ Đơn #{}",r.get::<_,i64>(0)?))).map_err(sql)
+    }
     #[cfg(test)]
     pub(crate) fn hold(&self,s:&Session,key:Option<HeldKey>,label:&str,cart:&[CartLine])->Result<i64,String>{
         self.hold_discounted(s,key,label,cart,Discount::None)
@@ -70,7 +75,7 @@ impl Orders{
     }
     pub(crate) fn held_list(&self,s:&Session)->Result<Vec<HeldRow>,String>{
         auth::check(&self.0,s,&[Role::Manager,Role::Staff])?;
-        let mut query=self.0.prepare("SELECT id,label,strftime('%d/%m %H:%M',updated_at,'+7 hours'),item_count,total
+        let mut query=self.0.prepare("SELECT id,COALESCE(NULLIF(label,''),'Giữ Đơn #'||id),strftime('%d/%m %H:%M',updated_at,'+7 hours'),item_count,total
             FROM pos_held WHERE account_id=?1 ORDER BY updated_at DESC,id DESC").map_err(sql)?;
         query.query_map([s.id()],|r|Ok(HeldRow{id:r.get(0)?,name:r.get(1)?,time:r.get(2)?,count:r.get(3)?,total:r.get(4)?}))
             .map_err(sql)?.collect::<Result<_,_>>().map_err(sql)
@@ -83,7 +88,7 @@ impl Orders{
         let (cart,discount)=match data{SavedCart::Legacy(cart)=>(cart,Discount::None),SavedCart::WithDiscount{cart,discount}=>(cart,discount)};
         let (_,gross)=totals(&cart)?;
         discount.price(gross)?;
-        Ok((HeldKey{id,rev},label,cart,discount))
+        Ok((HeldKey{id,rev},if label.is_empty(){format!("Giữ Đơn #{id}")}else{label},cart,discount))
     }
 }
 
@@ -125,6 +130,7 @@ mod tests{
         db.checkout_tendered(&staff,&saved,Payment::Cash,None,Some(key)).unwrap();
         assert!(db.checkout_tendered(&staff,&saved,Payment::Cash,None,Some(key)).is_err());
         assert_eq!(db.receipts(&staff).unwrap().len(),1);
+        assert_eq!(db.next_hold_name(&staff).unwrap(),"Giữ Đơn #2");
         let second=db.hold(&staff,None,"Đơn hủy",&cart).unwrap();
         let (key,_,_,_) = db.open_held(&staff,second).unwrap();
         assert!(db.void_cart(&staff,&cart,"",Some(key)).is_err());

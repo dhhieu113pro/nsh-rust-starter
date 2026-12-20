@@ -1,7 +1,16 @@
 use nsh_core::element::ImageSrc;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
-pub enum Category { Coffee, Tea, Blend, Food }
+pub enum Category { Coffee, Tea, Blend, Food, Other }
+
+impl Category {
+    pub fn has_sugar_ice(self)->bool {matches!(self, Coffee|Tea|Blend)}
+    pub fn artwork(self,code:&str)->Drink {
+        if self==Other { return Drink{category:Other,..MENU[0]}; }
+        MENU.iter().find(|m|m.code==code && m.category==self)
+            .or_else(||MENU.iter().find(|m|m.category==self)).copied().unwrap_or(MENU[0])
+    }
+}
 
 #[derive(Clone, Copy)]
 pub struct Drink {
@@ -30,6 +39,9 @@ pub const MENU: [Drink; 10] = [
 
 /// Original vector art, embedded in the native application (no external assets).
 pub fn drink_art(drink: Drink) -> ImageSrc {
+    if drink.category==Other {
+        return ImageSrc::svg_markup(r##"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 180 128" width="180" height="128"><rect width="180" height="128" rx="15" fill="#E6F5F0"/><path d="M90 22L133 43V85L90 107L47 85V43Z" fill="#FFFFFF" stroke="#16825F" stroke-width="5" stroke-linejoin="round"/><path d="M47 43L90 65L133 43M90 65V107M69 33L112 54V71" stroke="#16825F" stroke-width="5" fill="none" stroke-linejoin="round"/></svg>"##);
+    }
     if drink.category == Food {
         return ImageSrc::svg_markup(r##"<svg xmlns="http://www.w3.org/2000/svg" width="180" height="128" viewBox="0 0 180 128"><rect width="180" height="128" rx="15" fill="#FFF2DF"/><ellipse cx="90" cy="98" rx="59" ry="8" fill="#EAD1B2"/><path d="M35 64Q53 48 145 58Q155 73 141 88Q73 105 40 86Z" fill="#CA843C"/><path d="M38 74Q61 57 77 67T117 60Q143 62 145 70Q110 90 60 84Z" fill="#6C9D4B"/><path d="M31 65Q45 35 101 39Q138 41 150 59Q137 74 51 76Z" fill="#F0AF54"/><path d="M60 64l17-15m11 12 15-15m10 12 16-5" stroke="#FFDB91" stroke-width="5" stroke-linecap="round"/></svg>"##);
     }

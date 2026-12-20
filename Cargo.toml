@@ -16,6 +16,7 @@ path = "src/main.rs"
 required-features = ["desktop"]
 
 [dependencies]
+base64 = "=0.23.1"
 nsh-core = "=0.10.1"
 nsh-base = "=0.10.1"
 rusqlite = { version = "=0.32.1", features = ["bundled"] }

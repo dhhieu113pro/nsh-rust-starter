@@ -1,227 +1,531 @@
 use nsh_base::{button,input};
 use nsh_core::prelude::*;
-use crate::auth::{Account,Role,Session};
+use crate::shops::Hub;
+use crate::auth::{Role,Session};
 use crate::orders::{dong,Orders,Payment};
+use crate::icons::{content,Icon};
 
 const BG:u32=0xeaf3fa; const WHITE:u32=0xffffff; const NAVY:u32=0x13253c;
 const MUTED:u32=0x52677d; const GREEN:u32=0x128458; const ACTIVE:u32=0xe9faf2;
 
 fn line(t:impl Into<SharedString>,size:f32,c:u32)->impl IntoElement{
-    text(t.into()).text_size(px(size)).text_color(rgb(c))
+    text(t.into()).text_size(px(size)).text_color(crate::theme::foreground(c))
 }
 fn strong(t:impl Into<SharedString>,size:f32,c:u32)->impl IntoElement{
-    text(t.into()).text_size(px(size)).text_color(rgb(c)).font_weight(FontWeight::BOLD)
+    text(t.into()).text_size(px(size)).text_color(crate::theme::foreground(c)).font_weight(FontWeight::BOLD)
+}
+fn pin_side()->f32 {
+    ((window().height.0-300.)/4.5).min((window().width.0-40.)/3.).clamp(48.,88.).floor()
 }
 fn action(id:&str,title:impl Into<SharedString>,active:bool,f:impl Fn()+'static)->AnyElement{
-    button().test_id(id).min_h(px(44.)).p(px(10.)).rounded(px(13.)).items_center().justify_center()
-        .bg(rgb(if active{GREEN}else{WHITE})).shadow_xs().active(|s|s.opacity(0.75)).on_press(f)
-        .child(strong(title,14.,if active{WHITE}else{NAVY})).into_element()
+    let title = title.into();
+    let pin_key=id.starts_with("pin-");
+    let height=if pin_key {pin_side()}else{44.};
+    button().test_id(id).accessibility_label(Some(title.clone())).min_w(px(44.)).min_h(px(height)).p(px(10.)).rounded(px(13.)).items_center().justify_center()
+        .bg(crate::theme::surface(if active{GREEN}else{WHITE})).shadow_xs().active(|s|s.opacity(0.75)).on_press(f)
+        .child(content(id,title,if active{WHITE}else{NAVY},if pin_key && id.ends_with(|c:char|c.is_ascii_digit()){20.}else{14.})).into_element()
 }
-fn paper() -> View { view().w_full().max_w(px(640.)).self_center().p(px(14.)).gap(px(10.)).rounded(px(21.)).bg(rgb(0xf8fcff)) }
+fn paper() -> View { view().w_full().max_w(px(640.)).self_center().p(px(14.)).gap(px(10.)).rounded(px(21.)).bg(crate::theme::surface(0xf8fcff)) }
 fn base(content:impl IntoElement)->AnyElement{
-    view().flex_1().p_safe_area().bg(rgb(BG)).text_color(rgb(NAVY)).child(scroll().flex_1().child(view().p(px(10.)).child(content))).into_element()
+    view().flex_1().p_safe_area().bg(crate::theme::surface(BG)).text_color(crate::theme::foreground(NAVY)).child(scroll().flex_1().child(view().p(px(10.)).child(content))).into_element()
 }
 fn field(id:&str,placeholder:&str,value:Signal<String>)->impl IntoElement{
-    input().test_id(id).value(move||value.get()).placeholder(placeholder.to_owned()).on_change(move|v:&str|value.set(v.to_owned()))
-        .text_size(px(16.)).min_h(px(44.)).px(px(12.)).rounded(px(12.)).bg(rgb(WHITE)).text_color(rgb(NAVY))
+    input().text_color(crate::theme::foreground(0x13253c)).placeholder_color(crate::theme::hint(0x52677d)).test_id(id).value(move||value.get()).placeholder(placeholder.to_owned()).on_change(move|v:&str|value.set(v.to_owned()))
+        .text_size(px(16.)).min_h(px(44.)).px(px(12.)).rounded(px(12.)).bg(crate::theme::surface(WHITE)).text_color(crate::theme::foreground(NAVY))
 }
-fn pinpad(pin:Signal<String>)->impl IntoElement{
-    view().gap(px(8.))
-        .child(view().flex_row().gap(px(5.)).child((0..6).map(|i|{
-            view().flex_1().min_h(px(36.)).rounded(px(10.)).bg(rgb(WHITE)).items_center().justify_center()
-                .child(text(move||if pin.get().len()>i {"●"}else{"○"}).text_size(px(18.)).text_color(rgb(NAVY)))
+fn pinpad(pin:Signal<String>, on_digit:impl Fn(usize)+Copy+'static)->impl IntoElement{
+    let width=pin_side()*3.+16.;
+    let slot=((width-25.)/6.).floor();
+    view().self_center().w(px(width)).gap(px(12.))
+        .child(view().flex_row().justify_center().gap(px(5.)).child((0..6).map(|i|{
+            view().w(px(slot)).h(px(slot)).rounded(px(9.)).bg(crate::theme::surface(WHITE)).items_center().justify_center()
+                .child(text(move||if pin.get().len()>i {"●"}else{"○"}).text_size(px(18.)).text_color(crate::theme::foreground(NAVY)))
         })))
-        .child(view().grid().grid_cols(3).gap(px(6.)).child(
+        .child(view().grid().grid_cols(3).gap(px(8.)).child(
             ["1","2","3","4","5","6","7","8","9","Xóa","0","⌫"].into_iter().map(move |key|{
-                action(&format!("pin-{key}"),key,false,move||pin.update(|data|match key{
-                   "Xóa"=>data.clear(),"⌫"=>{data.pop();},_=>{if data.len()<6{data.push_str(key);}}
-                }))
+                action(&format!("pin-{key}"),if key=="⌫" {"Xóa một chữ số"}else{key},false,move||{
+                    match key {
+                        "Xóa" => pin.set(String::new()),
+                        "⌫" => pin.update(|data| { data.pop(); }),
+                        _ => {
+                            let mut data = pin.get();
+                            if data.len() >= 6 { return; }
+                            data.push_str(key);
+                            let length = data.len();
+                            pin.set(data);
+                            on_digit(length);
+                        }
+                    }
+                })
             })))
-}
-fn role_cards(roles:&[Role],current:Role,select:impl Fn(Role)+Clone+'static)->impl IntoElement{
-    view().grid().grid_cols(roles.len() as u16).gap(px(6.)).child(roles.iter().copied().map(|r|{
-        let select=select.clone();let (icon,what)=match r{
-            Role::Manager=>("⚿","Quản trị"),
-            Role::Staff=>("♙","Bán hàng"),
-            Role::Accountant=>("▤","Đối soát"),
-        };
-        button().test_id(&format!("role-{}",r.key())).min_h(px(75.)).p(px(7.)).rounded(px(13.))
-            .bg(rgb(if r==current{ACTIVE}else{WHITE})).border(px(1.)).border_color(rgb(if r==current{0x31a46f}else{0xe3edf4}))
-            .on_press(move||select(r))
-            .child(view().gap(px(3.)).child(strong(icon,15.,GREEN)).child(strong(r.label(),13.,NAVY)).child(line(what,11.,MUTED)))
-    }))
 }
 fn error_label(e:Signal<String>)->AnyElement{
     when(move||!e.get().is_empty(),move||line(e.get(),13.,0xa92222)).into_element()
 }
 
 pub fn root(db:Stored<Orders>)->AnyElement{
+    crate::theme::install(db);
     let who=signal(None::<Session>);
+    let cache=stored(std::collections::HashMap::new());
     view().flex_1().child(dynamic(move||match who.get(){
-        Some(s)=>signed_in(db,s,who),
+        Some(s)=>match Hub::new(db,s,cache){
+            Err(e)=>base(line(e,14.,NAVY)),
+            Ok(hub)=>dynamic(move||match hub.shop(){
+                Ok((shop,owner))=>signed_in(shop,owner,who,None,Some(hub)),
+                Err(e)=>base(line(e,14.,NAVY)),
+            })
+        },
         None=>login(db,who),
     })).into_element()
 }
 
 fn login(db:Stored<Orders>,who:Signal<Option<Session>>)->AnyElement{
+    let accounts=match db.with(|d|d.accounts()){Ok(a)=>a,Err(e)=>return base(paper().child(line(e,14.,NAVY)))};
+    if accounts.is_empty(){return welcome(db,who,None);}
+    let owners=accounts.into_iter().filter(|a|a.role==Role::Manager).collect::<Vec<_>>();
+    let Some(first)=owners.first() else{return base(paper().child(line("Không tìm thấy chủ cửa hàng.",14.,NAVY)));};
+    let selected=signal(first.id);
+    let typed=signal(String::new());
     let error=signal(String::new());
-    let list=match db.with(|db|db.accounts()){Ok(l)=>l,Err(e)=>return base(paper().child(line(e,14.,NAVY)))};
-    let accounts=stored(list.clone());let setup=list.is_empty();
-    let role=signal(if setup{Role::Manager}else{Role::Staff});
-    let picked=signal(None::<i64>);
-    let typed=signal(String::new());let staged=signal(String::new());let confirm=signal(false);
-    let name=signal(String::new());
-    base(paper().child(view().items_center().gap(px(5.)).child(view().bg(rgb(GREEN)).w(px(44.)).h(px(44.)).rounded(px(14.)).items_center().justify_center().child(strong("☕",23.,WHITE)))
-      .child(strong("Sổ Đơn · Quầy cà phê",22.,NAVY)).child(line(if setup{"Thiết lập trên thiết bị này"}else{"Đăng nhập ca làm việc"},13.,MUTED)))
-      .child(if setup{
-          view().gap(px(6.)).child(strong("Tạo tài khoản quản lý",16.,NAVY)).child(field("manager-name","Tên quản lý",name)).into_element()
-      }else{
-          view().gap(px(6.)).child(dynamic(move||role_cards(&Role::ALL,role.get(),move|r|{
-              role.set(r);picked.set(None);typed.set(String::new());error.set(String::new());
-          }))).child(dynamic(move||{
-              let l=accounts.get().into_iter().filter(|a|a.role==role.get()).collect::<Vec<_>>();
-              if l.is_empty(){return line("Chưa có tài khoản cho vai trò này.",13.,MUTED).into_element();}
-              let selected=picked.get().or(l.first().map(|a|a.id));
-              view().flex_row().flex_wrap().gap(px(5.)).child(l.into_iter().map(|a|action(&format!("account-{}",a.id),a.name,selected==Some(a.id),move||{picked.set(Some(a.id));typed.set(String::new());error.set(String::new());}))).into_element()
-          })).into_element()
-      })
-      .child(text(move||if setup&&confirm.get(){"Nhập lại mã PIN"}else{"Mã đăng nhập · 6 chữ số"}).text_size(px(14.)).font_weight(FontWeight::BOLD))
-      .child(pinpad(typed)).child(error_label(error))
-      .child(dynamic(move||action("login-submit",if !setup{"Đăng nhập"}else if confirm.get(){"Tạo và đăng nhập"}else{"Tiếp tục"},true,move||{
-         let raw=typed.get();error.set(String::new());
-         if raw.len()!=6{error.set("Nhập đủ 6 chữ số.".into());return;}
-         if setup&&!confirm.get(){staged.set(raw);typed.set(String::new());confirm.set(true);return;}
-         if setup&&raw!=staged.get(){staged.set(String::new());typed.set(String::new());confirm.set(false);error.set("Hai mã PIN không khớp. Nhập lại.".into());return;}
-         let result=if setup{db.with(|d|d.initialize(&name.get(),&raw))}else{
-              let r=role.get();let selected=picked.get().or_else(||accounts.get().iter().find(|a|a.role==r).map(|a|a.id));
-              selected.ok_or_else(||"Chưa có tài khoản cho vai trò này.".into()).and_then(|id|db.with(|d|d.login(id,r,&raw)))
-         };
-         typed.set(String::new());staged.set(String::new());confirm.set(false);
-         match result{Ok(s)=>who.set(Some(s)),Err(e)=>error.set(e)}
-      }))))
+    let shop=db.with(|d|Orders::read_shop(&d.0)).map(|s|s.name).unwrap_or_else(|_|"Sổ Đơn".into());
+    let header=view().gap(px(10.)).items_center()
+        .child(view().w_full().flex_row().items_center().justify_between().child(view().w(px(44.))).child(Icon::Shield.draw(GREEN,38.)).child(crate::theme::toggle(true)))
+        .child(strong(shop,23.,NAVY))
+        .child(line("Đăng nhập chủ cửa hàng",14.,MUTED))
+        .child((owners.len()>1).then(||dynamic(move||view().flex_row().flex_wrap().gap(px(6.))
+            .child(owners.iter().map(|a|{
+                let id=a.id;
+                action(&format!("account-{id}"),a.name.clone(),selected.get()==id,move||{
+                    typed.set(String::new());error.set(String::new());selected.set(id);
+                })
+            })))));
+    let keypad=view().gap(px(10.)).items_center().child(error_label(error))
+        .child(strong("Mã PIN · 6 chữ số",14.,NAVY))
+        .child(pinpad(typed,move|n|{
+            error.set(String::new());
+            if n!=6{return;}
+            let raw=typed.get();typed.set(String::new());
+            match db.with(|d|d.login(selected.get(),Role::Manager,&raw)){
+                Ok(s)=>who.set(Some(s)),Err(e)=>error.set(e)
+            }
+        }));
+    pin_frame(header,keypad,None)
+}
+
+fn pin_frame(header:View,keypad:View,footer:Option<View>)->AnyElement{
+    let frame=view().flex_1().p_safe_area().bg(crate::theme::surface(BG)).text_color(crate::theme::foreground(NAVY));
+    let panel=view().w_full().max_w(px(430.)).self_center().p(px(10.)).gap(px(18.)).justify_center();
+    let body=panel.child(header).child(keypad);
+    let content=if window().height.0 < if footer.is_some(){575.}else{515.}{
+        scroll().flex_1().min_h(px(0.)).child(body).into_element()
+    } else {
+        body.flex_1().into_element()
+    };
+    frame.child(content).child(footer).into_element()
+}
+
+fn welcome(db:Stored<Orders>,who:Signal<Option<Session>>,adding:Option<(Hub,crate::pos::SalesCart,Signal<Page>)>)->AnyElement{
+    use crate::personal::{INDUSTRIES,image_src};
+    let trial=match Orders::open(None){Ok(d)=>stored(d),Err(e)=>return base(line(e,14.,NAVY))};
+    let demo_owner=signal(None::<Session>);
+    let step=signal(0u8);
+    let name=signal("Vie POS".to_owned());
+    let from_scratch=signal(false);
+    let include_samples=signal(false);
+    let chosen=signal(0usize);
+    let error=signal(String::new());
+    let use_demo=signal(false);
+    let typed=signal(String::new());
+    let staged=signal(String::new());
+    dynamic(move||{
+        let i=chosen.get();
+        let (title,ids)=INDUSTRIES[i];
+        let icon=move|index:usize,h:f32|image(nsh_core::element::ImageSrc::from(image_src(index)))
+            .h(px(h)).w_full().object_fit(ResizeMode::Contain);
+        let frame=view().flex_1().p_safe_area().bg(crate::theme::surface(BG)).text_color(crate::theme::foreground(NAVY));
+        let panel=view().w_full().max_w(px(620.)).self_center().flex_1().gap(px(9.)).p(px(12.));
+        let back=move |to|{typed.set(String::new());staged.set(String::new());error.set(String::new());step.set(to);};
+        let industries=move||scroll().flex_1().min_h(px(0.)).child(view().grid().grid_cols(if window().width.0<340.{2}else{3}).gap(px(7.))
+                    .child(INDUSTRIES.into_iter().enumerate().map(move|(n,(label,items))|
+                        button().test_id(&format!("industry-{n}")).accessibility_label(Some(label.into()))
+                            .bg(crate::theme::surface(WHITE)).rounded(px(13.)).p(px(6.)).gap(px(5.)).items_center()
+                            .border(px(2.)).border_color(crate::theme::surface(if n==i{GREEN}else{WHITE})).on_press(move||chosen.set(n))
+                            .child(view().w(px(60.)).h(px(60.)).rounded(px(14.)).overflow_hidden().bg(rgb(WHITE)).items_center().justify_center().child(icon(items[0],54.)))
+                            .child(strong(label,12.,if n==i{GREEN}else{NAVY})))));
+        match step.get(){
+            0=>frame.child(panel
+                .child(view().bg(crate::theme::surface(NAVY)).rounded(px(18.)).p(px(16.)).gap(px(5.))
+                    .child(view().flex_row().items_center().gap(px(5.)).child(view().flex_1().child(strong(if adding.is_some(){"Thêm cửa hàng"}else{"Chào mừng đến với Sổ Đơn"},20.,WHITE))).child(crate::theme::toggle(true)))
+                    .child(line("Tạo cửa hàng cá nhân  ·  Bước 1/3",13.,0x8de5ca)))
+                .child(strong("Tên cửa hàng",14.,NAVY))
+                .child(field("shop-name","Tên cửa hàng",name))
+                .child(strong("Bạn kinh doanh gì?",16.,NAVY))
+                .child(industries())
+                .child(error_label(error))
+                .child(view().flex_row().gap(px(6.))
+                .child(adding.map(|(_,_,page)|action("cancel-shop","Quay lại",false,move||page.set(Page::Shops))))
+                .child(view().flex_1().child(action("welcome-next","Tiếp tục",true,move||{
+                    let n=name.get();
+                    if !(1..=60).contains(&n.trim().chars().count()) || n.chars().any(char::is_control){error.set("Nhập tên cửa hàng từ 1 đến 60 ký tự.".into());return;}
+                    back(1);
+                }))))).into_element(),
+            1=>frame.child(panel.child(scroll().flex_1().child(view().gap(px(14.))
+                .child(line("Bước 2/3  ·  Chọn cách bắt đầu",14.,GREEN))
+                .child(strong(name.get().trim().to_owned(),24.,NAVY))
+                .child(line(title,15.,MUTED))
+                .child(paper().child(view().grid().grid_cols(3).gap(px(6.))
+                    .child(ids.iter().take(3).map(|&id|view().bg(crate::theme::surface(WHITE)).rounded(px(12.)).p(px(6.)).child(icon(id,88.)))))
+                    .child(strong("Thử với dữ liệu mẫu",18.,NAVY))
+                    .child(line("Thử bán hàng, xem báo cáo và sửa sản phẩm. Bạn có thể giữ lại danh mục đã chỉnh khi tạo cửa hàng. Đơn thử không tính vào doanh thu thật.",14.,MUTED))
+                    .child(action("start-demo","Xem mô phỏng",true,move||{
+                        match crate::personal::demo(name.get().trim(),i){
+                            Ok((d,s))=>{trial.with(|dest|*dest=d);demo_owner.set(Some(s));from_scratch.set(false);use_demo.set(true);back(2);},
+                            Err(e)=>error.set(e)
+                        }
+                    })))
+                .child(paper().child(strong("Tự thêm sản phẩm",18.,NAVY))
+                    .child(line("Chọn ngành, dùng ảnh có sẵn và tùy chọn thêm sản phẩm mẫu.",14.,MUTED))
+                    .child(action("start-empty","Tạo từ đầu",false,move||{from_scratch.set(true);use_demo.set(false);back(4);})))
+                .child(error_label(error))))
+                .child(action("welcome-back","Quay lại",false,move||back(0)))).into_element(),
+            4=>frame.child(panel
+                .child(line("Bước 2/3  ·  Tạo từ đầu",14.,GREEN))
+                .child(strong(name.get().trim().to_owned(),22.,NAVY))
+                .child(strong(format!("Chọn ngành · {title}"),16.,NAVY))
+                .child(industries())
+                .child(dynamic(move||{
+                    let enabled=include_samples.get();
+                    button().test_id("include-samples").accessibility_label(Some("Thêm sản phẩm mẫu".into()))
+                        .bg(crate::theme::surface(if enabled{ACTIVE}else{WHITE})).rounded(px(12.)).p(px(10.))
+                        .on_press(move||include_samples.set(!enabled))
+                        .child(view().flex_row().items_center().gap(px(8.))
+                            .child(if enabled{Icon::Check.draw(GREEN,20.)}else{Icon::Package.draw(NAVY,20.)})
+                            .child(view().flex_1().min_w(px(0.)).gap(px(3.))
+                                .child(strong(format!("Thêm {} sản phẩm mẫu",ids.len()),14.,NAVY))
+                                .child(line(if enabled{"Có sản phẩm mẫu, không có hóa đơn thử."}else{"Chỉ dùng thư viện ảnh, bắt đầu với 0 sản phẩm."},12.,MUTED)))
+                            .child(strong(if enabled{"Bật"}else{"Tắt"},14.,if enabled{GREEN}else{MUTED})))
+                }))
+                .child(error_label(error))
+                .child(view().grid().grid_cols(2).gap(px(8.))
+                    .child(action("welcome-back","Quay lại",false,move||back(1)))
+                    .child(action("welcome-next","Tiếp tục",true,move||{
+                        let samples=include_samples.get();
+                        if samples {
+                            match crate::personal::demo(name.get().trim(),i){
+                                Ok((d,_))=>trial.with(|dest|*dest=d),
+                                Err(e)=>{error.set(e);return;}
+                            }
+                        }
+                        use_demo.set(samples);back(3);
+                    })))).into_element(),
+            2=>view().flex_1().bg(crate::theme::surface(NAVY)).pb_safe_area()
+                .child(signed_in(trial,demo_owner.get().unwrap(),demo_owner,Some(step),None))
+                .child(view().flex_row().items_center().gap(px(6.)).px(px(10.)).py(px(5.))
+                    .child(button().test_id("exit-demo").accessibility_label(Some("Thoát mô phỏng".into()))
+                        .min_h(px(40.)).min_w(px(44.)).items_center().justify_center().rounded(px(11.)).bg(crate::theme::surface(0x28435e))
+                        .on_press(move||back(1)).child(Icon::Close.draw(WHITE,19.)))
+                    .child(view().flex_1().min_w(px(0.)).flex_row().gap(px(5.)).items_center().justify_center()
+                        .child((window().width.0>=360.).then(||Icon::Eye.draw(0x62e7c2,17.)))
+                        .child(strong(if window().width.0<460.{"Bạn đang xem\nmô phỏng mẫu"}else{"Bạn đang xem mô phỏng mẫu"},12.,WHITE)))
+                    .child(button().test_id("keep-demo").accessibility_label(Some("Chọn ngành này".into()))
+                        .min_h(px(40.)).px(px(10.)).rounded(px(11.)).bg(crate::theme::surface(GREEN))
+                        .items_center().justify_center().on_press(move||{
+                            if let Ok(shop)=trial.with(|d|d.shop(&demo_owner.get().unwrap())) {
+                                if shop.name.chars().count()>60 {
+                                    name.set(shop.name);back(0);
+                                    error.set("Tên cửa hàng tối đa 60 ký tự.".into());
+                                    return;
+                                }
+                                name.set(shop.name);
+                            }
+                            back(3);
+                        })
+                        .child(view().flex_row().items_center().gap(px(4.)).child(Icon::Check.draw(WHITE,17.))
+                            .child(strong("Chọn ngành này",13.,WHITE)))))
+                .into_element(),
+            _=>{
+                let keep=use_demo.get();
+                if let Some((hub,cart,_))=adding{
+                    return frame.child(panel.child(scroll().flex_1().child(view().gap(px(14.))
+                        .child(line("Bước 3/3  ·  Xác nhận",14.,GREEN))
+                        .child(strong(name.get().trim().to_owned(),22.,NAVY))
+                        .child(paper().child(icon(ids[0],120.)).child(strong(title,16.,NAVY))
+                            .child(line(if keep{"Giữ sản phẩm và danh mục, không có hóa đơn thử."}else{"Tạo cửa hàng trống."},14.,MUTED))
+                            .child(line("Dùng chung PIN chủ cửa hàng. Giỏ hàng và doanh thu được lưu riêng.",14.,MUTED)))))
+                        .child(error_label(error))
+                        .child(view().grid().grid_cols(2).gap(px(6.))
+                            .child(action("setup-back","Quay lại",false,move||back(if from_scratch.get(){4}else{2})))
+                            .child(action("create-shop","Tạo cửa hàng",true,move||{
+                                if let Err(e)=trial.with(|source|hub.create(&name.get(),i,keep.then_some(&*source),cart)){error.set(e);}
+                            })))).into_element();
+                }
+                let header=view().items_center().gap(px(8.))
+                    .child(line("Bước 3/3  ·  Bảo vệ cửa hàng",14.,GREEN))
+                    .child(strong(name.get().trim().to_owned(),23.,NAVY))
+                    .child(line(format!("{title} · {}",if keep{"Có danh mục mẫu"}else{"Cửa hàng trống"}),14.,MUTED));
+                let keys=view().gap(px(10.)).items_center().child(error_label(error))
+                    .child(dynamic(move||strong(if staged.get().is_empty(){"Tạo mã PIN · 6 chữ số"}else{"Nhập lại mã PIN"},15.,NAVY)))
+                    .child(pinpad(typed,move|_|error.set(String::new())));
+                let footer=view().w_full().max_w(px(620.)).self_center().px(px(12.)).pb(px(12.)).grid().grid_cols(2).gap(px(8.))
+                        .child(action("setup-back","Quay lại",false,move||back(if from_scratch.get(){4}else{2})))
+                        .child(dynamic(move||action("setup-submit",if staged.get().is_empty(){"Tiếp tục"}else{"Tạo cửa hàng"},true,move||{
+                            let raw=typed.get();
+                            if raw.len()!=6{error.set("Nhập đủ 6 chữ số.".into());return;}
+                            typed.set(String::new());
+                            if staged.get().is_empty(){staged.set(raw);return;}
+                            if raw!=staged.get(){staged.set(String::new());error.set("Hai mã PIN không khớp. Nhập lại.".into());return;}
+                            let result=db.with(|d|trial.with(|source|crate::personal::create(d,&name.get(),i,&raw,keep.then_some(&*source))));
+                            match result{Ok(s)=>who.set(Some(s)),Err(e)=>error.set(e)}
+                        })));
+                pin_frame(header,keys,Some(footer))
+            }
+        }
+    })
 }
 #[derive(Clone,Copy,PartialEq,Eq)]
-enum Page{Home,Pos,Accounts,Reports,Printer,Catalog}
+pub(crate) enum Page{Home,Pos,Reports,Printer,Wifi,Catalog,Settings,Shops,AddShop}
 
-fn signed_in(db:Stored<Orders>,s:Session,who:Signal<Option<Session>>)->AnyElement{
+fn wifi_settings(db:Stored<Orders>,session:Stored<Session>,page:Signal<Page>)->AnyElement {
+    let back=action("wifi-back","Quay lại",false,move||page.set(Page::Settings));
+    let (name,key)=match db.with(|d|d.wifi(&session.get())){
+        Ok(data)=>data,
+        Err(e)=>return view().child(line(e,14.,NAVY)).child(back).into_element(),
+    };
+    let ssid=signal(name);
+    let password=signal(key);
+    let visible=signal(false);
+    let status=signal(String::new());
+    let field=move|id:&str,hint:&str,value:Signal<String>|input().test_id(id)
+        .placeholder(hint.to_owned()).text_color(crate::theme::foreground(NAVY))
+        .placeholder_color(crate::theme::hint(MUTED)).min_h(px(46.)).px(px(12.))
+        .rounded(px(12.)).bg(crate::theme::surface(WHITE))
+        .value(move||value.get()).on_change(move|v:&str|{value.set(v.to_owned());status.set(String::new());});
+    view().gap(px(9.))
+        .child(strong("Tên Wi-Fi",14.,NAVY))
+        .child(field("wifi-name","Tên mạng cho khách",ssid))
+        .child(strong("Mật khẩu",14.,NAVY))
+        .child(view().flex_row().items_center().gap(px(6.))
+            .child(field("wifi-password","Để trống nếu mạng mở",password).flex_1().min_w(px(0.)).masked(move||!visible.get()))
+            .child(dynamic(move||{
+                let shown=visible.get();
+                button().test_id("wifi-show").accessibility_label(Some(if shown{"Ẩn mật khẩu"}else{"Hiện mật khẩu"}.into()))
+                    .w(px(46.)).h(px(46.)).rounded(px(12.)).items_center().justify_center()
+                    .bg(crate::theme::surface(if shown{GREEN}else{WHITE}))
+                    .child(Icon::Eye.draw(if shown{WHITE}else{NAVY},20.)).on_press(move||visible.set(!shown))
+            })))
+        .child(line("Chỉ lưu trên thiết bị này. Để trống cả hai ô rồi lưu để xóa Wi-Fi.",13.,MUTED))
+        .child(text(move||status.get()).text_color(crate::theme::foreground(NAVY)).text_size(px(14.)))
+        .child(view().grid().grid_cols(2).gap(px(7.)).child(back)
+            .child(action("wifi-save","Lưu Wi-Fi",true,move||{
+                visible.set(false);
+                status.set(match db.with(|d|d.set_wifi(&session.get(),&ssid.get(),&password.get())){
+                    Ok(()) if ssid.get().trim().is_empty()=>"Đã xóa Wi-Fi.".into(),
+                    Ok(())=>"Đã lưu Wi-Fi.".into(),Err(e)=>e,
+                });
+            }))).into_element()
+}
+
+fn settings_menu(page:Signal<Page>,can_switch:bool)->AnyElement {
+    view().gap(px(8.)).child(crate::theme::toggle(false))
+        .child(can_switch.then(||action("my-shops","Cửa hàng của tôi",false,move||page.set(Page::Shops)))).child([
+        ("manager-wifi","Wi-Fi cửa hàng","Tên mạng và mật khẩu cho khách",Icon::Wifi,Page::Wifi,0x246bdf),
+        ("manager-printer","Cửa hàng & máy in","Thông tin trên phiếu và kết nối máy in",Icon::Print,Page::Printer,0x176e83),
+    ].into_iter().map(move|(id,title,hint,icon,target,color)|{
+        button().test_id(id).accessibility_label(Some(title.into())).rounded(px(14.)).bg(crate::theme::surface(WHITE))
+            .active(|s|s.opacity(0.75)).on_press(move||page.set(target))
+            .child(view().w_full().flex_row().items_center().p(px(12.)).gap(px(10.))
+                .child(view().w(px(42.)).h(px(42.)).rounded(px(12.)).bg(crate::theme::surface(BG)).items_center().justify_center()
+                    .child(icon.draw(color,22.)))
+                .child(view().flex_1().min_w(px(0.)).gap(px(3.)).child(strong(title,16.,NAVY)).child(line(hint,12.,MUTED)))
+                .child(Icon::Chevron.draw(MUTED,18.)))
+    })).into_element()
+}
+
+fn shop_list(hub:Hub,cart:crate::pos::SalesCart,page:Signal<Page>)->AnyElement{
+    let entries=match hub.entries(){Ok(items)=>items,Err(e)=>return base(paper().child(line(e,14.,NAVY)).child(action("back-shops","Quay lại",false,move||page.set(Page::Home))))};
+    let current=hub.active.get_untracked();
+    view().flex_1().p_safe_area().bg(crate::theme::surface(BG))
+        .child(view().flex_1().w_full().max_w(px(620.)).self_center().gap(px(10.)).p(px(12.))
+            .child(strong("Cửa hàng của tôi",22.,NAVY))
+            .child(line("Chọn cửa hàng để mở quầy và xem báo cáo.",13.,MUTED))
+            .child(error_label(hub.error))
+            .child(scroll().flex_1().child(view().gap(px(8.)).child(entries.into_iter().map(move|e|{
+                let active=e.id==current;
+                let art=crate::personal::INDUSTRIES.iter().find(|(name,_)|*name==e.industry).map(|(_,ids)|ids[0]).unwrap_or(24);
+                button().test_id(&format!("shop-{}",e.id)).accessibility_label(Some(e.name.clone().into()))
+                    .rounded(px(16.)).p(px(10.)).bg(crate::theme::surface(if active{ACTIVE}else{WHITE}))
+                    .on_press(move||{if active{page.set(Page::Home);}else if let Err(e)=hub.switch(e.id,cart){hub.error.set(e);}})
+                    .child(view().flex_row().items_center().gap(px(10.))
+                        .child(crate::catalog_ui::thumbnail(format!("industry:{art}").into(),50.))
+                        .child(view().flex_1().gap(px(4.)).child(strong(e.name,16.,NAVY)).child(line(e.industry,13.,MUTED)))
+                        .child(if active{Icon::Check}else{Icon::Chevron}.draw(GREEN,20.)))
+            }))))
+            .child(view().grid().grid_cols(2).gap(px(6.))
+                .child(action("back-shops","Quay lại",false,move||page.set(Page::Home)))
+                .child(action("add-shop","Thêm cửa hàng",true,move||page.set(Page::AddShop))))).into_element()
+}
+
+fn signed_in(db:Stored<Orders>,s:Session,who:Signal<Option<Session>>,demo:Option<Signal<u8>>,hub:Option<Hub>)->AnyElement{
     let role=s.role(); let state=stored(s);
+    let cart=crate::pos::SalesCart::new(db,state);
+    if let Some(hub)=hub{hub.restore(cart);}
+    let logout=move||{if let Some(h)=hub{cart.clear_preview(db,state);h.leave();who.set(None);return;}cart.clear_preview(db,state);if let Some(step)=demo{step.set(1);}else{who.set(None);}};
     let page=signal(match role{Role::Manager=>Page::Home,Role::Staff=>Page::Pos,Role::Accountant=>Page::Reports});
     view().flex_1().child(dynamic(move||match page.get(){
-        Page::Pos=>crate::pos::front(db,state,move||who.set(None),move||page.set(Page::Home)),
+        Page::AddShop if hub.is_some()=>welcome(db,who,Some((hub.unwrap(),cart,page))),
+        Page::Shops if hub.is_some()=>shop_list(hub.unwrap(),cart,page),
+        Page::Pos=>crate::pos::front(db,state,cart,logout,move||page.set(Page::Home)),
+        Page::Home if role==Role::Manager=>crate::dashboard_ui::home(db,state,page,logout,hub.is_some()),
+        Page::Reports if role==Role::Manager=>crate::dashboard_ui::manager_page(page,
+            view().w_full().max_w(px(900.)).self_center().p(px(12.)).child(report(db,state,None))),
+        Page::Catalog if role==Role::Manager=>crate::dashboard_ui::manager_page(page,crate::catalog_ui::screen(db,state)),
         p=>{
             let current=state.get();
             let details=match p {
-                Page::Accounts if role==Role::Manager=>admin(db,state),
-                Page::Catalog if role==Role::Manager=>crate::catalog_ui::screen(db,state),
+                Page::Settings if role==Role::Manager=>settings_menu(page,hub.is_some()),
+                Page::Wifi if role==Role::Manager=>wifi_settings(db,state,page),
                 Page::Printer if role==Role::Manager=>crate::print_ui::settings(db,state),
-                Page::Home if role==Role::Manager=>view().gap(px(8.))
-                    .child(action("admin-accounts","Quản lý tài khoản",true,move||page.set(Page::Accounts)))
-                    .child(action("manager-pos","Mở quầy bán hàng",false,move||page.set(Page::Pos)))
-                    .child(action("manager-report","Xem đối soát",false,move||page.set(Page::Reports)))
-                    .child(action("manager-catalog","Quản lý thực đơn",true,move||page.set(Page::Catalog)))
-                    .child(action("manager-printer","Cửa hàng & máy in",false,move||page.set(Page::Printer))).into_element(),
                 Page::Reports=>report(db,state,None),
                 _=>line("Tài khoản này không có quyền thực hiện.",14.,NAVY).into_element(),
             };
-            base(paper().child(strong(format!("{} · {}",current.role().label(),current.name()),22.,NAVY))
-                .child(details)
-                .child((role==Role::Manager&&p!=Page::Home).then(||action("manager-home","Về quản lý",false,move||page.set(Page::Home))))
-                .child(action("logout","Đăng xuất",false,move||who.set(None))))
+            let title=match p {Page::Settings=>"Cài đặt".to_owned(),Page::Wifi=>"Wi-Fi cửa hàng".to_owned(),_=>format!("{} · {}",current.role().label(),current.name())};
+            let content=paper().child(view().flex_row().items_center().gap(px(6.))
+                .child(view().flex_1().min_w(px(0.)).child(strong(title,18.,NAVY)))
+                .child(action("logout","Đăng xuất",false,logout)))
+                .child(details);
+            if role==Role::Manager {
+                crate::dashboard_ui::manager_page(page,view().p(px(10.)).child(content))
+            } else {
+                base(content)
+            }
         }
     })).into_element()
 }
 
-fn admin(db:Stored<Orders>,session:Stored<Session>)->AnyElement{
-    let list=signal(db.with(|d|d.accounts()).unwrap_or_default());let msg=signal(String::new());
-    let role=signal(Role::Staff);let name=signal(String::new());let typed=signal(String::new());let staged=signal(String::new());let confirm=signal(false);
-    view().gap(px(8.)).child(strong("Quản lý tài khoản",19.,NAVY))
-     .child(dynamic(move||view().gap(px(4.)).child(list.get().into_iter().map(|a:Account|line(format!("{} · {}",a.name,a.role.label()),13.,MUTED)))))
-     .child(field("new-account-name","Tên tài khoản mới",name))
-     .child(dynamic(move||role_cards(&[Role::Staff,Role::Accountant],role.get(),move|r|{role.set(r);staged.set(String::new());typed.set(String::new());confirm.set(false);})))
-     .child(text(move||if confirm.get(){"Nhập lại PIN mới"}else{"PIN cho tài khoản"}).text_size(px(14.)))
-     .child(pinpad(typed)).child(error_label(msg))
-     .child(dynamic(move||action("create-account",if confirm.get(){"Lưu tài khoản"}else{"Tiếp tục"},true,move||{
-        let raw=typed.get();
-        if raw.len()!=6{msg.set("Nhập đủ 6 chữ số.".into());return;}
-        if !confirm.get(){staged.set(raw);typed.set(String::new());confirm.set(true);msg.set(String::new());return;}
-        if raw!=staged.get(){msg.set("Hai mã PIN không khớp.".into());}
-        else{match db.with(|d|d.create_account(&session.get(),&name.get(),role.get(),&raw)){
-            Ok(a)=>{msg.set(format!("Đã tạo {}",a.name));name.set(String::new());if let Ok(l)=db.with(|d|d.accounts()){list.set(l);}},
-            Err(e)=>msg.set(e),
-        }}
-        staged.set(String::new());typed.set(String::new());confirm.set(false);
-     }))).into_element()
-}
-
 pub fn report(db:Stored<Orders>,session:Stored<Session>,print:Option<(Signal<Option<crate::printing::Slip>>,crate::print_ui::PrintState)>)->AnyElement{
     let role=session.get().role();let refresh=signal(0_u32);
+    let tab=signal(0usize);
+    let expanded=signal(None::<i64>);
     let refunding=signal(None::<i64>);let why=signal(String::new());let msg=signal(String::new());
-    let closing=signal(false);let opening=signal("0".to_owned());let counted=signal(String::new());
+    let day=signal(None::<String>);
+    let history=signal(false);
     dynamic(move||{
        let _=refresh.get();
-       match db.with(|d|d.receipts(&session.get())){
+       let days=match db.with(|d|crate::personal::revenue(d,&session.get())){
+           Ok(days)=>days,Err(e)=>return line(e,14.,NAVY).into_element()
+       };
+       let today=days[0].date.clone();
+       let all=history.get();
+       let selected=day.get().unwrap_or_else(||today.clone());
+       let mut sums=crate::personal::Day::default();
+       for row in days.iter().filter(|r|all||r.date==selected){
+           sums.count+=row.count;sums.cash+=row.cash;sums.transfer+=row.transfer;
+           sums.card+=row.card;sums.refunds+=row.refunds;
+       }
+       let title=if all{format!("Từ {} đến {}",days.last().unwrap().label(),days[0].label())}
+            else{format!("Ngày {}",selected.split('-').rev().collect::<Vec<_>>().join("/"))};
+       let switch=move|date:Option<String>,full:bool|{
+           day.set(date);history.set(full);tab.set(0);expanded.set(None);refunding.set(None);msg.set(String::new());
+       };
+       match if all{Ok(Vec::new())}else{db.with(|d|d.receipts_on(&session.get(),&selected))}{
            Err(e)=>line(e,14.,NAVY).into_element(),
            Ok(rows)=>{
-               let transfer=rows.iter().filter(|r|r.payment==Payment::Transfer).map(|r|r.total).sum::<i64>();
-               let cash=rows.iter().filter(|r|r.payment==Payment::Cash).map(|r|r.total).sum::<i64>();
-               let refunded=rows.iter().filter(|r|r.refund.is_some()).map(|r|r.total).sum::<i64>();
-               let can_close=role!=Role::Accountant;
-               let active=if can_close{db.with(|d|d.active_cash(&session.get()))}else{Ok(None)};
-               let counts=db.with(|d|d.counts(&session.get()));
-               let voids=db.with(|d|d.voids(&session.get()));
-               view().gap(px(9.)).child(strong(if role==Role::Staff{"Doanh thu ca của tôi"}else{"Đối soát thanh toán"},21.,NAVY))
-                .child(line(if role==Role::Staff{"Chỉ hóa đơn của ca đang mở"}else{"Hóa đơn đã thu tiền và nhật ký điều chỉnh"},13.,MUTED))
-                .child(view().rounded(px(16.)).bg(rgb(WHITE)).p(px(12.)).gap(px(5.))
-                    .child(strong(format!("Tổng thu: {}",dong(cash+transfer)),22.,GREEN))
-                    .child(line(format!("{} hóa đơn",rows.len()),13.,NAVY))
-                    .child(line(format!("Tiền mặt: {}",dong(cash)),13.,NAVY))
-                    .child(line(format!("Chuyển khoản: {}",dong(transfer)),13.,NAVY))
-                    .child(line(format!("Đã hoàn: {}",dong(refunded)),13.,MUTED))
-                    .child(strong(format!("Thu ròng: {}",dong(cash+transfer-refunded)),14.,NAVY)))
+               let voids=if all{Ok(Vec::new())}else{db.with(|d|d.voids_on(&session.get(),&selected))};
+               let small=window().width.0<420.;
+               let gross=sums.gross();
+               let total=sums.count;
+               let (cash,transfer,card,refunded)=(sums.cash,sums.transfer,sums.card,sums.refunds);
+               view().gap(px(8.))
+                .child(strong("Báo cáo doanh thu",20.,NAVY))
+                .child(view().grid().grid_cols(2).gap(px(6.))
+                    .child(action("report-today","Hôm nay",!all&&today==selected,move||switch(None,false)))
+                    .child(action("report-all","Từ ngày đầu",all,move||switch(None,true))))
+                .child(line(format!("{} · {title}",db.with(|d|d.shop(&session.get())).map(|s|s.name).unwrap_or_default()),13.,MUTED))
+                .child(view().rounded(px(17.)).bg(crate::theme::surface(NAVY)).p(px(14.)).gap(px(6.))
+                    .child(view().flex_row().items_center()
+                        .child(view().flex_1().child(strong("Thu ròng",14.,0x62e7c2)))
+                        .child(strong(format!("{total} hóa đơn"),12.,0xd6e5f6)))
+                    .child(strong(dong(gross-refunded),if small{23.}else{28.},WHITE))
+                    .child(view().h(px(1.)).bg(crate::theme::surface(0x34506c)))
+                    .child(view().flex_row().flex_wrap().justify_between().gap(px(4.))
+                        .child(line(format!("Tổng thu: {}",dong(gross)),13.,0xd6e5f6))
+                        .child(line(format!("Đã hoàn: {}",dong(refunded)),13.,0xd6e5f6))))
+                .child(view().grid().grid_cols(3).gap(px(5.)).child([
+                    (Payment::Cash,"Tiền mặt",cash,GREEN),
+                    (Payment::Transfer,"CK / QR",transfer,0x2269de),
+                    (Payment::Card,"Thẻ",card,0x744acf)
+                ].into_iter().map(move|(method,label,amount,color)|
+                    view().rounded(px(12.)).bg(crate::theme::surface(WHITE)).p(px(if small{6.}else{10.})).gap(px(4.))
+                        .child(view().flex_row().items_center().gap(px(4.))
+                            .child(Icon::payment(method).draw(color,16.)).child(strong(label,12.,MUTED)))
+                        .child(strong(dong(amount),if small{12.}else{15.},NAVY)))))
                 .child(when(move||!msg.get().is_empty(),move||line(msg.get(),14.,NAVY)))
-                .child(match active{
-                    Err(e)=>line(e,13.,NAVY).into_element(),
-                    Ok(None)=>line(if can_close{"Không có ca đang mở."}else{"Chế độ xem."},13.,MUTED).into_element(),
-                    Ok(Some((sales,refunds)))=>view().gap(px(6.)).rounded(px(13.)).bg(rgb(WHITE)).p(px(9.))
-                        .child(action("end-shift","Kết ca",false,move||{
-                            opening.set("0".into());counted.set(String::new());msg.set(String::new());closing.set(true);
-                        }))
-                        .child(when(move||closing.get(),move||view().gap(px(6.))
-                            .child(line(format!("Tiền bán: {} · Tiền hoàn: {}",dong(sales),dong(refunds)),13.,NAVY))
-                            .child(line("Tiền lẻ đầu ca (₫)",13.,NAVY))
-                            .child(field("cash-opening","Tiền lẻ đầu ca",opening))
-                            .child(line("Tiền đếm thực tế (₫)",13.,NAVY))
-                            .child(field("cash-counted","Tiền đếm thực tế",counted))
-                            .child(dynamic(move|| {
-                                let expected=crate::operations::amount(&opening.get()).map(|start|start+sales-refunds);
-                                let output=match (expected,crate::operations::amount(&counted.get())){
-                                    (Ok(value),Ok(real))=>format!("Dự kiến: {} · Chênh lệch: {}",dong(value),dong(real-value)),
-                                    (Ok(value),Err(_))=>format!("Dự kiến: {} · Nhập tiền đếm để so sánh",dong(value)),
-                                    _=>"Nhập tiền lẻ đầu ca hợp lệ.".into(),
-                                };
-                                strong(output,14.,NAVY)
-                            }))
-                            .child(action("confirm-end-shift","Lưu đối soát và kết ca",true,move||
-                                match db.with(|d|d.count_and_close(&session.get(),&opening.get(),&counted.get())){
-                                    Ok(delta)=>{closing.set(false);msg.set(format!("Đã kết ca · Chênh lệch: {}",dong(delta)));refresh.update(|v|*v+=1);},
-                                    Err(e)=>msg.set(e),
-                                }))
-                            .child(action("cancel-end-shift","Quay lại",false,move||closing.set(false)))))
-                        .into_element(),
-                })
-                .child(rows.into_iter().map(|o|{
+                .child(all.then(||view().gap(px(6.))
+                    .child(strong("Doanh thu từng ngày",16.,NAVY))
+                    .child(days.into_iter().map(move|r|{
+                        let date=r.date.clone();
+                        button().test_id(&format!("revenue-{date}")).min_h(px(56.)).p(px(10.)).rounded(px(12.)).bg(crate::theme::surface(WHITE))
+                            .on_press(move||switch(Some(date.clone()),false))
+                            .child(view().flex_row().items_center().gap(px(8.))
+                                .child(view().flex_1().gap(px(3.))
+                                    .child(strong(format!("{} · {} đơn",r.label(),r.count),14.,NAVY))
+                                    .child(line(format!("Thu {} · Hoàn {}",dong(r.gross()),dong(r.refunds)),12.,MUTED)))
+                                .child(strong(dong(r.net()),15.,GREEN))
+                                .child(Icon::Chevron.draw(MUTED,16.)))
+                    }))))
+                .child((!all).then(||view().grid().grid_cols(2).gap(px(4.)).child([
+                    ("report-bills","Hóa đơn",Icon::Receipt,rows.len().to_string()),
+                    ("report-voids","Đơn hủy",Icon::Trash,voids.as_ref().map(|v|v.len().to_string()).unwrap_or_else(|_|"—".into()))
+                ].into_iter().enumerate().map(move|(index,(key,title,icon,count))|
+                    dynamic(move||{
+                        let on=tab.get()==index;
+                        let fg=if on{WHITE}else{NAVY};
+                        button().test_id(key).accessibility_label(Some(format!("{title} · {count}").into()))
+                            .min_h(px(44.)).items_center().justify_center().rounded(px(13.))
+                            .bg(crate::theme::surface(if on{GREEN}else{WHITE}))
+                            .on_press(move||{tab.set(index);refunding.set(None);msg.set(String::new());})
+                            .child(view().flex_row().items_center().gap(px(if small{4.}else{8.}))
+                                .child(icon.draw(if index==1&&!on{0xb42a29}else{fg},17.))
+                                .child(strong(title,if small{12.}else{14.},fg))
+                                .child(view().min_w(px(23.)).min_h(px(23.)).px(px(5.)).rounded(px(12.)).items_center().justify_center()
+                                    .bg(crate::theme::surface(if on{ACTIVE}else{BG}))
+                                    .child(strong(count.clone(),12.,if on{GREEN}else{NAVY}))))
+                    })))))
+                .child(when(move||!all&&tab.get()==0,move||view().gap(px(6.))
+                  .child((total==0).then(||line("Chưa có hóa đơn.",14.,MUTED)))
+                  .child(rows.iter().cloned().map(|o|{
                     let id=o.id;let payment=o.payment;
-                    let slip=print.map(|_|crate::printing::Slip::receipt(&o));
+
                     let can_refund=role==Role::Manager&&o.refund.is_none();
-                    view().rounded(px(12.)).bg(rgb(WHITE)).p(px(10.)).gap(px(4.))
-                    .child(strong(format!("#{:04} · {}",id,dong(o.total)),15.,NAVY))
+                    let refunded=o.refund.is_some();
+                    let color=if refunded{0xb04425}else{NAVY};
+                    view().rounded(px(13.)).bg(crate::theme::surface(WHITE))
+                    .child(button().test_id(&format!("order-details-{id}")).accessibility_label(Some(format!("Hóa đơn #{id:04}").into()))
+                        .p(px(10.)).flex_row().items_center().gap(px(8.)).active(|s|s.opacity(0.7))
+                        .on_press(move||{
+                            refunding.set(None);msg.set(String::new());
+                            expanded.update(|v|*v=if *v==Some(id){None}else{Some(id)});
+                        })
+                        .child(view().rounded(px(10.)).p(px(7.)).bg(crate::theme::surface(ACTIVE)).child(Icon::payment(payment).draw(GREEN,18.)))
+                        .child(view().flex_1().min_w(px(0.)).gap(px(3.))
+                            .child(strong(format!("#{id:04} · {}",payment.label()),13.,NAVY))
+                            .child(line(format!("{} · {}",o.time.get(..16).unwrap_or(&o.time),o.staff.as_deref().unwrap_or("Chưa gán")),11.,MUTED)))
+                        .child(view().gap(px(2.)).child(strong(dong(o.total),14.,color))
+                            .child(refunded.then(||strong("Đã hoàn",11.,color)))
+                            .child(o.discount.filter(|_|!refunded).map(|(_,saved)|line(format!("Giảm {}",dong(saved)),11.,GREEN))))
+                        .child(dynamic(move||if expanded.get()==Some(id){Icon::Minus.draw(GREEN,16.)}else{Icon::Chevron.draw(MUTED,16.)})))
+                    .child(when(move||expanded.get()==Some(id),move||{
+                    let o=o.clone();
+                    let slip=print.map(|_|crate::printing::Slip::receipt(&o));
+                    view().px(px(10.)).pb(px(10.)).gap(px(6.))
+                    .child(view().h(px(1.)).bg(crate::theme::surface(BG)))
                     .child(o.discount.map(|(gross,saved)|line(format!("Tiền hàng: {} · Giảm: {}",dong(gross),dong(saved)),12.,MUTED)))
                     .child(o.detail_lines.is_empty().then(||line(o.items,13.,NAVY)))
-                    .child(o.detail_lines.into_iter().map(|item|line(item,13.,NAVY)))
-                    .child(line(format!("{} · {}",payment.label(),o.staff.as_deref().unwrap_or("Chưa gán nhân viên")),12.,MUTED))
-                    .child(o.cash.map(|(received,change)|line(format!("Khách đưa: {} · Tiền thối: {}",dong(received),dong(change)),12.,MUTED)))
+                    .child(o.detail_lines.into_iter().map(|item|line(item.summary(),13.,NAVY)))
+                    .child(o.cash.filter(|_|o.card==0).map(|(received,change)|line(format!("Khách đưa: {} · Tiền thối: {}",dong(received),dong(change)),12.,MUTED)))
+                    .child((o.card>0).then(||line(format!("Tiền mặt: {} · Thẻ: {}",dong(o.total-o.card),dong(o.card)),12.,MUTED)))
                     .child(o.refund.map(|r|strong(format!("Đã hoàn tiền · {} · {} · {}",r.actor,r.time,r.reason),13.,0x963b17)))
-                    .child(slip.zip(print).map(|(data,(show,printer))|{
+                    .child(view().flex_row().flex_wrap().gap(px(6.)).child(slip.zip(print).map(|(data,(show,printer))|{
                         let copy=data.clone();
                         view().flex_row().flex_wrap().gap(px(6.))
                             .child(action(&format!("reprint-{id}"),"In hóa đơn",false,move||printer.send(db,session,copy.clone())))
@@ -229,11 +533,14 @@ pub fn report(db:Stored<Orders>,session:Stored<Session>,print:Option<(Signal<Opt
                     }))
                     .child(can_refund.then(||action(&format!("refund-{id}"),"Hoàn toàn bộ",false,move||{
                         why.set(String::new());msg.set(String::new());refunding.set(Some(id));
-                    })))
+                    }))))
                     .child(when(move||refunding.get()==Some(id),move||view().gap(px(5.))
-                        .child(line(if payment==Payment::Cash{
-                            "Chỉ xác nhận sau khi đã trả tiền mặt. Khoản chi tính vào ca của bạn."
-                        }else{"Chỉ xác nhận sau khi đã chuyển trả tiền. App không tự chuyển khoản."},13.,NAVY))
+                        .child(line(match payment {
+                            Payment::Cash=>"Chỉ xác nhận sau khi đã trả tiền mặt.",
+                            Payment::Transfer=>"Chỉ xác nhận sau khi đã chuyển trả tiền. App không tự chuyển khoản.",
+                            Payment::Card=>"Chỉ xác nhận sau khi đã hoàn tiền trên máy thẻ.",
+                            Payment::Mixed=>"Hoàn đúng phần tiền mặt và phần thẻ trên máy thẻ trước khi xác nhận. Chỉ phần tiền mặt trừ vào két.",
+                        },13.,NAVY))
                         .child(field("refund-reason","Lý do hoàn tiền",why))
                         .child(action("confirm-refund","Đã trả tiền, lưu hoàn tiền",true,move||
                             match db.with(|d|d.refund(&session.get(),id,&why.get())){
@@ -241,24 +548,18 @@ pub fn report(db:Stored<Orders>,session:Stored<Session>,print:Option<(Signal<Opt
                                 Err(e)=>msg.set(e),
                             }))
                         .child(action("cancel-refund","Quay lại",false,move||refunding.set(None)))))
-                }))
-                .child(match voids{
+                    }))
+                  }))))
+                .child(when(move||!all&&tab.get()==1,move||match voids.clone(){
                     Err(e)=>line(e,13.,NAVY).into_element(),
-                    Ok(rows)=>view().gap(px(5.)).child(strong("Đơn đã hủy · 30 gần nhất",16.,NAVY))
-                        .child(rows.into_iter().map(|v|view().rounded(px(10.)).p(px(8.)).bg(rgb(WHITE))
+                    Ok(rows)=>view().gap(px(5.)).child(strong("Đơn đã hủy trong ngày",16.,NAVY))
+                        .child(rows.is_empty().then(||line("Chưa có đơn hủy.",14.,MUTED)))
+                        .child(rows.into_iter().map(|v|view().rounded(px(10.)).p(px(8.)).bg(crate::theme::surface(WHITE))
                             .child(strong(format!("Đơn tạm #{:04} · {}",v.id,dong(v.total)),13.,NAVY))
                             .child(line(format!("{} · {} · {}",v.actor,v.time,v.reason),12.,MUTED))
                             .child(line(v.items,12.,NAVY)))).into_element(),
-                })
-                .child(match counts{
-                    Err(e)=>line(e,13.,NAVY).into_element(),
-                    Ok(rows)=>view().gap(px(5.)).child(strong("Nhật ký kết ca · 30 gần nhất",16.,NAVY))
-                        .child(rows.into_iter().map(|c|view().rounded(px(10.)).p(px(8.)).bg(rgb(WHITE))
-                            .child(strong(format!("Ca #{} · {} · {}",c.id,c.name,c.time),13.,NAVY))
-                            .child(line(format!("Đầu ca: {} · Bán: {} · Hoàn: {}",dong(c.opening),dong(c.sales),dong(c.refunds)),12.,NAVY))
-                            .child(line(format!("Dự kiến: {} · Đếm: {}",dong(c.expected()),dong(c.counted)),12.,NAVY))
-                            .child(strong(format!("Chênh lệch: {}",dong(c.difference())),13.,NAVY)))).into_element(),
-                }).into_element()
+                }))
+                .into_element()
            }
        }
     })

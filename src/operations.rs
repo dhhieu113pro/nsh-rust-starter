@@ -21,6 +21,19 @@ pub fn schema(db:&Connection)->Result<(),String>{
           order_id INTEGER PRIMARY KEY REFERENCES pos_sales(order_id),
           tendered INTEGER NOT NULL, change_due INTEGER NOT NULL CHECK(change_due>=0)
         );
+        CREATE TABLE IF NOT EXISTS pos_card_payments (
+          order_id INTEGER PRIMARY KEY REFERENCES pos_sales(order_id) ON DELETE CASCADE,
+          amount INTEGER NOT NULL CHECK(amount>0)
+        );
+        CREATE VIEW IF NOT EXISTS pos_payments AS
+          SELECT s.order_id,s.placed_at,
+            CASE WHEN c.amount IS NULL THEN s.payment
+                 WHEN c.amount=o.unit_price THEN 'card' ELSE 'mixed' END AS payment,
+            CASE WHEN c.amount IS NOT NULL THEN o.unit_price-c.amount
+                 WHEN s.payment='cash' THEN o.unit_price ELSE 0 END AS cash_amount,
+            COALESCE(c.amount,0) AS card_amount
+          FROM pos_sales s JOIN orders o ON o.id=s.order_id
+          LEFT JOIN pos_card_payments c ON c.order_id=s.order_id;
         CREATE TABLE IF NOT EXISTS pos_shift_counts (
           shift_id INTEGER PRIMARY KEY REFERENCES shifts(id),
           opening INTEGER NOT NULL CHECK(opening>=0), cash_sales INTEGER NOT NULL,
@@ -51,8 +64,8 @@ impl Count{
 }
 fn cash(db:&Connection,shift:i64)->Result<(i64,i64),String>{
     db.query_row("SELECT
-        (SELECT COALESCE(SUM(o.unit_price),0) FROM sale_attribution a JOIN pos_sales p USING(order_id) JOIN orders o ON o.id=p.order_id WHERE a.shift_id=?1 AND p.payment='cash'),
-        (SELECT COALESCE(SUM(r.amount),0) FROM pos_refunds r JOIN pos_sales p USING(order_id) WHERE r.shift_id=?1 AND p.payment='cash')",[shift],|r|Ok((r.get(0)?,r.get(1)?))).map_err(sql)
+        (SELECT COALESCE(SUM(p.cash_amount),0) FROM sale_attribution a JOIN pos_payments p USING(order_id) WHERE a.shift_id=?1),
+        (SELECT COALESCE(SUM(p.cash_amount),0) FROM pos_refunds r JOIN pos_payments p USING(order_id) WHERE r.shift_id=?1)",[shift],|r|Ok((r.get(0)?,r.get(1)?))).map_err(sql)
 }
 
 impl Orders{
@@ -83,11 +96,18 @@ impl Orders{
         tx.commit().map_err(sql)
     }
     pub fn voids(&self,s:&Session)->Result<Vec<Movement>,String>{
+        self.voids_where(s,None)
+    }
+    pub fn voids_on(&self,s:&Session,day:&str)->Result<Vec<Movement>,String>{
+        self.voids_where(s,Some(day))
+    }
+    fn voids_where(&self,s:&Session,day:Option<&str>)->Result<Vec<Movement>,String>{
         auth::check(&self.0,s,&Role::ALL)?;
         let mut q=self.0.prepare("SELECT v.id,v.items,v.total,v.reason,u.name,strftime('%d/%m/%Y %H:%M',v.recorded_at,'+7 hours') FROM pos_voids v
             JOIN shifts sh ON sh.id=v.shift_id JOIN local_accounts u ON u.id=v.actor_id
-            WHERE (?1!='staff' OR (v.actor_id=?2 AND sh.ended_at IS NULL)) ORDER BY v.id DESC LIMIT 30").map_err(sql)?;
-        q.query_map(params![s.role().key(),s.id()],|r|Ok(Movement{id:r.get(0)?,items:r.get(1)?,total:r.get(2)?,reason:r.get(3)?,actor:r.get(4)?,time:r.get(5)?}))
+            WHERE (?1!='staff' OR (v.actor_id=?2 AND sh.ended_at IS NULL)) AND (?3 IS NULL OR date(v.recorded_at,'+7 hours')=?3)
+            ORDER BY v.id DESC LIMIT CASE WHEN ?3 IS NULL THEN 30 ELSE -1 END").map_err(sql)?;
+        q.query_map(params![s.role().key(),s.id(),day],|r|Ok(Movement{id:r.get(0)?,items:r.get(1)?,total:r.get(2)?,reason:r.get(3)?,actor:r.get(4)?,time:r.get(5)?}))
           .map_err(sql)?.collect::<Result<_,_>>().map_err(sql)
     }
     pub fn active_cash(&self,s:&Session)->Result<Option<(i64,i64)>,String>{
@@ -120,6 +140,38 @@ impl Orders{
 mod tests {
     use super::*;
     use crate::{customize::Options,orders::{Payment,Status,dong}};
+    #[test]
+    fn mixed_payment_discount_reprint_and_refund_balance() {
+        let dir=tempfile::tempdir().unwrap();
+        let path=dir.path().join("mixed.sqlite");
+        let mut db=Orders::open(Some(&path)).unwrap();
+        let m=db.initialize("Demo","193527").unwrap();
+        let item=db.products(&m).unwrap().into_iter().find(|p|p.code=="CF02").unwrap();
+        let cart=[CartLine{item,count:1,options:Options::default()}];
+        let off=crate::discount::Discount::Percent(20);
+        for bad in [None,Some(-1),Some(0),Some(31_200),Some(40_000)] {
+            assert!(db.checkout_discounted(&m,&cart,Payment::Mixed,bad,None,off).is_err());
+        }
+        assert!(db.receipts(&m).unwrap().is_empty());
+        let id=db.checkout_discounted(&m,&cart,Payment::Mixed,Some(12_000),None,off).unwrap();
+        let card=db.checkout_custom_as(&m,&cart,Payment::Card).unwrap();
+        assert_eq!(db.active_cash(&m).unwrap(),Some((12_000,0)));
+        drop(db);
+        let mut db=Orders::open(Some(&path)).unwrap();
+        let receipt=db.paid_receipt(&m,id).unwrap();
+        assert_eq!(receipt.payment,Payment::Mixed);
+        assert_eq!((receipt.total,receipt.card,receipt.cash),(31_200,19_200,Some((12_000,0))));
+        let paper=crate::printing::Slip::receipt(&receipt).lines().join("\n");
+        assert!(paper.contains("Tiền mặt: 12.000 ₫") && paper.contains("Thẻ: 19.200 ₫"));
+        let card_only=db.paid_receipt(&m,card).unwrap();
+        assert_eq!((card_only.payment,card_only.card,card_only.cash),(Payment::Card,39_000,None));
+        assert_eq!(db.dashboard(&m).unwrap().orders.iter().find(|o|o.id==id).unwrap().payment,Payment::Mixed);
+        db.refund(&m,card,"Hoàn thẻ").unwrap();
+        assert_eq!(db.active_cash(&m).unwrap(),Some((12_000,0)));
+        db.refund(&m,id,"Hoàn cả hai phần").unwrap();
+        assert_eq!(db.active_cash(&m).unwrap(),Some((12_000,12_000)));
+        assert_eq!(db.count_and_close(&m,"0","0").unwrap(),0);
+    }
     #[test]
     fn audit_and_cash_balance_persist_without_mutating_original() {
         let dir=tempfile::tempdir().unwrap();
@@ -161,7 +213,7 @@ mod tests {
         assert_eq!(bill.detail_lines,original.detail_lines);
         assert_eq!(bill.cash,original.cash);
         assert_eq!(bill.refund.as_ref().unwrap().reason,"returned");
-        assert!(crate::printing::Slip::receipt(&bill).lines.iter().any(|l|l=="ĐÃ HOÀN TIỀN"));
+        assert!(crate::printing::Slip::receipt(&bill).lines().iter().any(|l|l=="ĐÃ HOÀN TIỀN"));
         assert_eq!(db.voids(&k).unwrap()[0].reason,"Khách đổi ý");
         let counts=db.counts(&k).unwrap();
         assert_eq!(counts[0].expected(),65_000);

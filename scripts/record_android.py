@@ -22,7 +22,7 @@ def normalize(text):
                 if not unicodedata.combining(c)).split()
     )
 
-def locate(text, until=10):
+def locate(text, until=10, *, bottom_first=False):
     wanted = normalize(text)
     end = time.monotonic() + until
     while True:
@@ -35,7 +35,7 @@ def locate(text, until=10):
                 continue
             key = tuple(row[k] for k in ("page_num", "block_num", "par_num", "line_num"))
             lines.setdefault(key, []).append(row)
-        for words in lines.values():
+        for words in (reversed(lines.values()) if bottom_first else lines.values()):
             got = normalize(" ".join(w["text"] for w in words))
             if wanted != got and wanted not in got and not (wanted.replace('.', '').isdigit() and wanted.replace('.', '') in ''.join(c for c in got if c.isdigit())):
                 continue
@@ -48,8 +48,8 @@ def locate(text, until=10):
             raise AssertionError(f"Not visible: {text!r}. OCR: {[normalize(' '.join(w['text'] for w in line)) for line in lines.values()]}")
         time.sleep(.35)
 
-def tap(text):
-    x, y = locate(text)
+def tap(text, *, bottom_first=False):
+    x, y = locate(text, bottom_first=bottom_first)
     adb("shell", "input", "tap", str(x), str(y))
     time.sleep(.35)
 
@@ -95,9 +95,8 @@ try:
     plus_for("Bạc xỉu dừa")
     plus_for("Cà phê muối")
     locate("74.000")
-    tap("Thanh toán")
-    locate("Phương thức nhận tiền")
-    tap("Chuyển khoản")
+    tap("Xem đơn")
+    locate("Chuyển khoản")
     tap("Xác nhận đã nhận")
     locate("Đã lưu đơn")
     adb("shell", "am", "force-stop", PKG)

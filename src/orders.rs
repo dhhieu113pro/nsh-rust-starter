@@ -1,6 +1,6 @@
 use crate::discount::Discount;
 use crate::customize::{CartLine, Options, SIZES};
-use crate::{catalog::{self,Product,Topping},menu::Category};
+use crate::catalog::{self,Product,Topping};
 use crate::auth::{self,Account,Role,Session};
 use std::path::Path;
 use rusqlite::{params, Connection, OptionalExtension};
@@ -22,10 +22,26 @@ impl Status {
 pub struct Order { pub id: i64, pub customer: String, pub item: String, pub quantity: i64, pub unit_price: i64, pub status: Status, pub payment: Option<Payment> }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum Payment { Cash, Transfer }
+pub enum Payment { Cash, Transfer, Card, Mixed }
 impl Payment {
-    pub fn label(self) -> &'static str { match self { Self::Cash => "Tiền mặt", Self::Transfer => "Chuyển khoản / QR" } }
-    fn key(self) -> &'static str { match self { Self::Cash => "cash", Self::Transfer => "transfer" } }
+    pub fn label(self) -> &'static str { match self {
+        Self::Cash=>"Tiền mặt", Self::Transfer=>"Chuyển khoản / QR",
+        Self::Card=>"Thẻ", Self::Mixed=>"Tiền mặt + thẻ",
+    }}
+    // pos_sales has a legacy two-value CHECK. pos_payments resolves the card breakdown.
+    fn key(self) -> &'static str { if self==Self::Cash {"cash"}else{"transfer"} }
+    pub(crate) fn from_key(key:&str)->Self {
+        match key {"cash"=>Self::Cash,"card"=>Self::Card,"mixed"=>Self::Mixed,_=>Self::Transfer}
+    }
+    pub fn card_amount(self,total:i64,cash:Option<i64>)->Result<i64,String>{
+        match self {
+            Self::Mixed=>cash.filter(|n|(1..total).contains(n)).map(|n|total-n)
+                .ok_or_else(||"Tiền mặt phải lớn hơn 0 và nhỏ hơn tổng cần thu.".into()),
+            Self::Card if total<=0=>Err("Không thể quẹt thẻ cho đơn 0 ₫.".into()),
+            Self::Card=>Ok(total),
+            _=>Ok(0),
+        }
+    }
 }
 
 pub struct SaleLine<'a> { pub code: &'a str, pub name: &'a str, pub quantity: i64, pub price: i64 }
@@ -49,7 +65,25 @@ impl Default for Shop {
 #[derive(Clone,Debug,PartialEq,Eq)]
 pub struct Refund { pub reason:String,pub actor:String,pub time:String }
 #[derive(Clone,Debug,PartialEq,Eq)]
-pub struct Receipt { pub discount:Option<(i64,i64)>, pub refund:Option<Refund>, pub cash:Option<(i64,i64)>, pub id:i64,pub items:String,pub total:i64,pub payment:Payment,pub staff:Option<String>, pub detail_lines:Vec<String>, pub shop:Shop, pub time:String }
+pub struct Receipt { pub discount:Option<(i64,i64)>, pub refund:Option<Refund>, pub cash:Option<(i64,i64)>, pub card:i64, pub id:i64,pub items:String,pub total:i64,pub payment:Payment,pub staff:Option<String>, pub detail_lines:Vec<ReceiptItem>, pub shop:Shop, pub time:String }
+
+#[derive(Clone,Debug,PartialEq,Eq)]
+pub struct ReceiptItem {
+    pub name:String, pub qty:i64, pub price:i64, pub options:String, pub note:String,
+}
+impl ReceiptItem {
+    pub fn summary(&self)->String {
+        let mut s=format!("{} ×{} · {}\n{}",self.name,self.qty,dong(self.qty*self.price),self.options);
+        if !self.note.is_empty(){s.push_str("\nGhi chú: ");s.push_str(&self.note);}
+        s
+    }
+}
+impl From<&CartLine> for ReceiptItem {
+    fn from(line:&CartLine)->Self {
+        Self{name:line.item.name.clone(),qty:line.count.into(),price:line.options.price(&line.item),
+            options:line.options.description(&line.item),note:line.options.note.clone()}
+    }
+}
 
 pub struct Orders(pub(crate) Connection);
 
@@ -97,6 +131,11 @@ impl Orders {
               ipv4 TEXT NOT NULL,
               port INTEGER NOT NULL CHECK(port BETWEEN 1 AND 65535)
             );
+            CREATE TABLE IF NOT EXISTS pos_wifi (
+              id INTEGER PRIMARY KEY CHECK(id=1),
+              ssid TEXT NOT NULL,
+              password TEXT NOT NULL
+            );
             CREATE TABLE IF NOT EXISTS pos_shop (
               id INTEGER PRIMARY KEY CHECK(id=1),
               name TEXT NOT NULL CHECK(length(name) BETWEEN 1 AND 80),
@@ -115,14 +154,15 @@ impl Orders {
         crate::operations::schema(&conn)?;
         crate::discount::schema(&conn)?;
         crate::held::schema(&conn)?;
+        crate::dashboard::schema(&conn)?;
         Ok(Self(conn))
     }
 
     pub fn list(&self) -> Result<Vec<Order>, String> {
-        let mut stmt = self.0.prepare("SELECT o.id,customer,item,quantity,unit_price,status,p.payment FROM orders o LEFT JOIN pos_sales p ON p.order_id=o.id ORDER BY o.id DESC").map_err(|e| e.to_string())?;
+        let mut stmt = self.0.prepare("SELECT o.id,customer,item,quantity,unit_price,status,p.payment FROM orders o LEFT JOIN pos_payments p ON p.order_id=o.id ORDER BY o.id DESC").map_err(|e| e.to_string())?;
         let rows = stmt.query_map([], |r| {
             let status = match r.get::<_, i64>(5)? { 0 => Status::New, 1 => Status::Preparing, 2 => Status::Delivered, _ => Status::Cancelled };
-            Ok(Order { id: r.get(0)?, customer: r.get(1)?, item: r.get(2)?, quantity: r.get(3)?, unit_price: r.get(4)?, status, payment: r.get::<_, Option<String>>(6)?.map(|p| if p=="cash" { Payment::Cash } else { Payment::Transfer }) })
+            Ok(Order { id: r.get(0)?, customer: r.get(1)?, item: r.get(2)?, quantity: r.get(3)?, unit_price: r.get(4)?, status, payment: r.get::<_, Option<String>>(6)?.as_deref().map(Payment::from_key) })
         }).map_err(|e| e.to_string())?;
         rows.collect::<Result<_, _>>().map_err(|e| e.to_string())
     }
@@ -158,9 +198,9 @@ impl Orders {
         auth::check(&self.0,s,&[Role::Manager])?;
         catalog::save_product(&self.0,edit,product)
     }
-    pub fn save_topping(&self,s:&Session,id:Option<u32>,name:&str,price:i64,active:bool)->Result<(),String>{
+    pub fn save_topping(&self,s:&Session,id:Option<u32>,name:&str,price:i64,active:bool,photo:Option<&str>)->Result<(),String>{
         auth::check(&self.0,s,&[Role::Manager])?;
-        catalog::save_topping(&self.0,id,name,price,active)
+        catalog::save_topping(&self.0,id,name,price,active,photo)
     }
 
     pub fn accounts(&self)->Result<Vec<Account>,String>{auth::accounts(&self.0)}
@@ -170,7 +210,7 @@ impl Orders {
     #[cfg(test)]
     pub fn end_shift(&self,s:&Session)->Result<(),String>{auth::end_shift(&self.0,s)}
 
-    fn read_shop(db:&Connection)->Result<Shop,String>{
+    pub(crate) fn read_shop(db:&Connection)->Result<Shop,String>{
         let shop=db.query_row("SELECT name,phone FROM pos_shop WHERE id=1",[],|r|
             Ok(Shop{name:r.get(0)?,phone:r.get(1)?})).optional().map_err(|e|e.to_string())?;
         Ok(shop.unwrap_or_default())
@@ -180,6 +220,31 @@ impl Orders {
         auth::check(&self.0,s,&[Role::Manager,Role::Staff])?;
         Self::read_shop(&self.0)
     }
+    pub fn wifi(&self,s:&Session)->Result<(String,String),String>{
+        auth::check(&self.0,s,&[Role::Manager])?;
+        self.0.query_row("SELECT ssid,password FROM pos_wifi WHERE id=1",[],|r|
+            Ok((r.get(0)?,r.get(1)?))).optional().map(Option::unwrap_or_default)
+            .map_err(|_|"Không đọc được thông tin Wi-Fi.".into())
+    }
+    pub fn set_wifi(&self,s:&Session,ssid:&str,password:&str)->Result<(),String>{
+        auth::check(&self.0,s,&[Role::Manager])?;
+        if ssid.trim().is_empty() {
+            if !password.is_empty(){return Err("Nhập tên Wi-Fi trước khi lưu mật khẩu.".into());}
+            self.0.execute("DELETE FROM pos_wifi",[]).map_err(|_|"Không xóa được Wi-Fi.")?;
+            return Ok(());
+        }
+        if ssid.len()>32 || ssid.chars().any(char::is_control) {
+            return Err("Tên Wi-Fi không hợp lệ hoặc vượt quá 32 byte.".into());
+        }
+        if password.chars().count()>128 || password.chars().any(char::is_control) {
+            return Err("Mật khẩu không hợp lệ hoặc vượt quá 128 ký tự.".into());
+        }
+        self.0.execute("INSERT INTO pos_wifi(id,ssid,password) VALUES(1,?1,?2)
+            ON CONFLICT(id) DO UPDATE SET ssid=excluded.ssid,password=excluded.password",
+            params![ssid,password]).map_err(|_|"Không lưu được Wi-Fi.")?;
+        Ok(())
+    }
+
     pub fn set_shop(&self,s:&Session,name:&str,phone:&str)->Result<(),String>{
         auth::check(&self.0,s,&[Role::Manager])?;
         let (name,phone)=(name.trim(),phone.trim());
@@ -219,19 +284,20 @@ impl Orders {
         Ok(())
     }
 
-    pub fn receipts(&self,s:&Session)->Result<Vec<Receipt>,String>{self.receipts_where(s,None)}
+    pub fn receipts(&self,s:&Session)->Result<Vec<Receipt>,String>{self.receipts_where(s,None,None)}
+    pub fn receipts_on(&self,s:&Session,day:&str)->Result<Vec<Receipt>,String>{self.receipts_where(s,None,Some(day))}
 
     pub fn paid_receipt(&self,s:&Session,id:i64)->Result<Receipt,String>{
         auth::check(&self.0,s,&[Role::Manager,Role::Staff])?;
-        self.receipts_where(s,Some(id))?.pop().ok_or("Không tìm thấy phiếu đã thanh toán.".into())
+        self.receipts_where(s,Some(id),None)?.pop().ok_or("Không tìm thấy phiếu đã thanh toán.".into())
     }
 
-    fn receipts_where(&self,s:&Session,only_id:Option<i64>)->Result<Vec<Receipt>,String>{
+    fn receipts_where(&self,s:&Session,only_id:Option<i64>,day:Option<&str>)->Result<Vec<Receipt>,String>{
         auth::check(&self.0,s,&Role::ALL)?;
         let current=Self::read_shop(&self.0)?;
         let mut q=self.0.prepare("SELECT o.id,o.item,o.unit_price,p.payment,COALESCE(h.cashier,u.name),
             h.shop_name,h.phone,strftime('%d/%m/%Y %H:%M:%S',p.placed_at,'+7 hours'), rf.reason,rf.actor_name,strftime('%d/%m/%Y %H:%M',rf.recorded_at,'+7 hours'), c.tendered,c.change_due,d.gross,d.saved
-            FROM pos_sales p JOIN orders o ON o.id=p.order_id
+            ,p.card_amount FROM pos_payments p JOIN orders o ON o.id=p.order_id
             LEFT JOIN pos_sale_discounts d ON d.order_id=p.order_id
             LEFT JOIN pos_refunds rf ON rf.order_id=p.order_id
             LEFT JOIN pos_cash_received c ON c.order_id=p.order_id
@@ -240,10 +306,11 @@ impl Orders {
             LEFT JOIN local_accounts u ON u.id=a.account_id
             LEFT JOIN shifts sh ON sh.id=a.shift_id
             WHERE (?1 != 'staff' OR (a.account_id=?2 AND sh.ended_at IS NULL)) AND (?3 IS NULL OR o.id=?3)
+            AND (?4 IS NULL OR date(p.placed_at,'+7 hours')=?4)
             ORDER BY o.id DESC").map_err(|e|e.to_string())?;
-        let rows=q.query_map(params![s.role().key(),s.id(),only_id],|r|Ok(Receipt{
+        let rows=q.query_map(params![s.role().key(),s.id(),only_id,day],|r|Ok(Receipt{
             id:r.get(0)?,items:r.get(1)?,total:r.get(2)?,
-            payment:if r.get::<_,String>(3)?=="cash"{Payment::Cash}else{Payment::Transfer},
+            payment:Payment::from_key(&r.get::<_,String>(3)?),card:r.get(15)?,
             staff:r.get(4)?,detail_lines:Vec::new(),
             refund:match r.get::<_,Option<String>>(8)?{Some(reason)=>Some(Refund{reason,actor:r.get(9)?,time:r.get(10)?}),None=>None},
             cash:match r.get::<_,Option<i64>>(11)?{Some(tendered)=>Some((tendered,r.get(12)?)),None=>None},
@@ -257,8 +324,7 @@ impl Orders {
         for receipt in &mut result {
             receipt.detail_lines=detail.query_map([receipt.id],|r|{
                 let (name,qty,price,opts,note):(String,i64,i64,String,String)=(r.get(0)?,r.get(1)?,r.get(2)?,r.get(3)?,r.get(4)?);
-                Ok(format!("{name} ×{qty} · {}\n{opts}{}",dong(qty*price),
-                    if note.is_empty(){String::new()}else{format!("\nGhi chú: {note}")}))
+                Ok(ReceiptItem{name,qty,price,options:opts,note})
             }).map_err(|e|e.to_string())?.collect::<Result<_,_>>().map_err(|e|e.to_string())?;
         }
         Ok(result)
@@ -278,11 +344,14 @@ impl Orders {
         if cart.len()>100 || cart.iter().any(|l|!l.options.valid(&l.item)) {
             return Err("Tùy chọn món không hợp lệ.".into());
         }
-        let current=catalog::products(&self.0)?;
+        let current=catalog::load_products(&self.0,false)?;
         for line in cart {
             let Some(now)=current.iter().find(|p|p.code==line.item.code) else {
                 return Err(format!("{} không còn bán. Hãy đổi món hoặc hủy đơn.",line.item.name));
             };
+            if !now.sells_size(line.options.size) {
+                return Err(format!("{} đã ngừng bán size {}. Hãy chọn lại size.",now.name,line.item.size_names[line.options.size]));
+            }
             if !line.options.valid(now) || now.name!=line.item.name || now.category!=line.item.category
                 || line.options.price(now)!=line.options.price(&line.item)
                 || line.options.description(now)!=line.options.description(&line.item)
@@ -315,13 +384,15 @@ impl Orders {
         }
         let price=discount.price(total)?;
         let total=price.due;
+        let card=payment.card_amount(total,tendered)?;
         let cash_received=match payment{
             Payment::Cash=>{
                 let received=tendered.unwrap_or(total);
                 if !(total..=100_000_000_000).contains(&received){return Err("Tiền khách đưa chưa đủ hoặc vượt giới hạn.".into());}
                 Some((received,received-total))
             },
-            Payment::Transfer=>None,
+            Payment::Mixed=>Some((total-card,0)),
+            Payment::Card|Payment::Transfer=>None,
         };
         let summary = lines.iter().map(|l| format!("{} ×{}", l.name, l.quantity)).collect::<Vec<_>>().join(", ");
         let summary: String = if summary.chars().count() > 199 { summary.chars().take(199).chain(std::iter::once('…')).collect() } else { summary };
@@ -329,6 +400,9 @@ impl Orders {
         tx.execute("INSERT INTO orders(customer,item,quantity,unit_price,status) VALUES(?1,?2,1,?3,2)", params!["Khách tại quầy",summary,total]).map_err(|e| e.to_string())?;
         let id = tx.last_insert_rowid();
         tx.execute("INSERT INTO pos_sales(order_id,payment) VALUES(?1,?2)", params![id,payment.key()]).map_err(|e| e.to_string())?;
+        if card>0 {
+            tx.execute("INSERT INTO pos_card_payments(order_id,amount) VALUES(?1,?2)",params![id,card]).map_err(|e|e.to_string())?;
+        }
         if let Some((kind,value))=discount.fields(){
             tx.execute("INSERT INTO pos_sale_discounts(order_id,kind,value,gross,saved) VALUES(?1,?2,?3,?4,?5)",
                 params![id,kind,value,price.gross,price.saved]).map_err(|e|e.to_string())?;
@@ -342,7 +416,7 @@ impl Orders {
                 VALUES(?1,?2,?3,?4,?5,?6,?7,?8,?9,?10,?11,?12)").map_err(|e|e.to_string())?;
             for (i,(line, cart)) in lines.iter().zip(cart).enumerate() {
                 let opts:&Options=&cart.options;
-                let drink=cart.item.category!=Category::Food;
+                let drink=cart.item.category.has_sugar_ice();
                 insert.execute(params![id,i as i64,line.code,line.name,line.quantity,line.price,SIZES[opts.size],
                     drink.then_some(opts.sugar),drink.then_some(opts.ice),opts.toppings,opts.description(&cart.item),opts.note.trim()])
                     .map_err(|e|e.to_string())?;
@@ -402,9 +476,31 @@ pub fn dong(n: i64) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::menu::Category;
     fn fixture() -> Draft {
         Draft { customer: "Khách thử".into(), item: "Trà đào".into(), quantity: "2".into(), unit_price: "35000".into() }
     }
+    #[test]
+    fn wifi_is_private_to_manager_and_persists_per_shop() {
+        let tmp=tempfile::tempdir().unwrap();
+        let path=tmp.path().join("wifi.sqlite");
+        let mut db=Orders::open(Some(&path)).unwrap();
+        let owner=db.initialize("An","193527").unwrap();
+        let staff=db.create_account(&owner,"Lan",Role::Staff,"283624").unwrap();
+        let staff=db.login(staff.id,Role::Staff,"283624").unwrap();
+        assert!(db.wifi(&staff).is_err());
+        assert!(db.set_wifi(&staff,"other","").is_err());
+        db.set_wifi(&owner,"Cà phê"," abc! ").unwrap();
+        assert!(db.set_wifi(&owner,"","bad").is_err());
+        drop(db);
+        let db=Orders::open(Some(&path)).unwrap();
+        assert_eq!(db.wifi(&owner).unwrap(),("Cà phê".into()," abc! ".into()));
+        db.set_wifi(&owner,"Guest","").unwrap();
+        assert_eq!(db.wifi(&owner).unwrap(),("Guest".into(),String::new()));
+        db.set_wifi(&owner,"","").unwrap();
+        assert_eq!(db.wifi(&owner).unwrap(),Default::default());
+    }
+
     #[test]
     fn catalog_is_manager_only_and_receipt_is_a_snapshot() {
         let tmp=tempfile::tempdir().unwrap();
@@ -417,18 +513,19 @@ mod tests {
         let accountant=db.login(user.id,Role::Accountant,"538271").unwrap();
         assert!(db.catalog_toppings(&staff).is_err());
         assert!(db.products(&accountant).is_err());
-        assert!(db.save_topping(&staff,None,"Thạch lá dứa",6000,true).is_err());
-        db.save_topping(&manager,None,"Thạch lá dứa",6000,true).unwrap();
-        assert!(db.save_topping(&manager,None,"thach la dua",6000,true).is_err());
-        let mut product=Product{code:"TR99".into(),name:"Trà sen lá dứa".into(),category:Category::Tea,
-            prices:[24_000,29_000,37_000],active:true,assigned:1<<4,toppings:Vec::new()};
+        assert!(db.save_topping(&staff,None,"Thạch lá dứa",6000,true,None).is_err());
+        db.save_topping(&manager,None,"Thạch lá dứa",6000,true,Some("menu:CF01")).unwrap();
+        assert_eq!(db.catalog_toppings(&manager).unwrap()[4].photo.as_deref(),Some("menu:CF01"));
+        assert!(db.save_topping(&manager,None,"thach la dua",6000,true,None).is_err());
+        let mut product=Product{code:"TR99".into(),name:"Trà sen lá dứa".into(),category:Category::Tea,group_id:1,photo:None,
+            prices:[24_000,29_000,37_000],sizes:7,size_names:catalog::size_names(),size_photos:Default::default(),active:true,assigned:1<<4,toppings:Vec::new()};
         assert!(db.save_product(&staff,false,&product).is_err());
         db.save_product(&manager,false,&product).unwrap();
         assert!(db.save_product(&manager,false,&product).is_err());
         let ordered=db.products(&staff).unwrap().into_iter().find(|p|p.code=="TR99").unwrap();
         let line=CartLine{item:ordered,count:1,options:Options{size:2,toppings:1<<4,..Options::default()}};
         let id=db.checkout_custom_as(&staff,std::slice::from_ref(&line),Payment::Cash).unwrap();
-        db.save_topping(&manager,Some(4),"Thạch mới",8000,false).unwrap();
+        db.save_topping(&manager,Some(4),"Thạch mới",8000,false,None).unwrap();
         assert!(db.checkout_custom_as(&staff,&[line],Payment::Cash).is_err());
         product.active=false;
         db.save_product(&manager,true,&product).unwrap();
@@ -440,8 +537,8 @@ mod tests {
         assert_eq!(db.products(&manager).unwrap().len(),11);
         let bill=db.paid_receipt(&manager,id).unwrap();
         assert_eq!(bill.total,43_000);
-        assert!(bill.detail_lines[0].contains("Thạch lá dứa"));
-        assert!(!bill.detail_lines[0].contains("Thạch mới"));
+        assert!(bill.detail_lines[0].summary().contains("Thạch lá dứa"));
+        assert!(!bill.detail_lines[0].summary().contains("Thạch mới"));
     }
 
     #[test]
@@ -551,10 +648,10 @@ mod tests {
         assert_eq!(rows.len(),2);
         assert_eq!((rows[0].id,rows[0].total),(id,123_000));
         assert_eq!(rows[0].detail_lines.len(),3);
-        assert!(rows[0].detail_lines[0].contains("Size M · Đường 50% · Đá 50%"));
-        assert!(rows[0].detail_lines[1].contains("Size L · Đường 30% · Đá 100% · Trân châu\nGhi chú: Để riêng topping"));
-        assert!(rows[0].detail_lines[2].contains("Thêm trứng\nGhi chú: Không thêm hành"));
-        assert!(!rows[0].detail_lines[2].contains("Đường"));
+        assert!(rows[0].detail_lines[0].summary().contains("Size M · Đường 50% · Đá 50%"));
+        assert!(rows[0].detail_lines[1].summary().contains("Size L · Đường 30% · Đá 100% · Trân châu\nGhi chú: Để riêng topping"));
+        assert!(rows[0].detail_lines[2].summary().contains("Thêm trứng\nGhi chú: Không thêm hành"));
+        assert!(!rows[0].detail_lines[2].summary().contains("Đường"));
         assert_eq!(rows[1].id,legacy_id);
         assert!(rows[1].detail_lines.is_empty());
     }

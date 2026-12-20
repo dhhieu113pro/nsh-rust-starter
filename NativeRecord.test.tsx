@@ -11,8 +11,9 @@ test("records the native POS checkout", async () => {
   expect(app.texts()).toContain("74.000 ₫");
   await app.screenshot("test-recordings/02-cart.png");
   await app.wait(1300);
-  await app.press("role:button[Thanh toán]");
-  await app.press("Chuyển khoản / QR");
+  await app.press("role:button[Xem đơn]");
+  await app.press("id:payment-options");
+  await app.press("id:apply-payment");
   await app.wait(1250);
   await app.press("Xác nhận đã nhận");
   expect(app.texts().some(line => line.startsWith("Đã lưu đơn #") && line.endsWith("74.000 ₫"))).toBe(true);

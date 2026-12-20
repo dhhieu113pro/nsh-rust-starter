@@ -9,7 +9,7 @@ export async function roleFlow(app:App, stage:Stage=async()=>{}) {
   const login=async(role:string,id:number,code:string)=>{
     await press(`role-${role}`);
     await press(`account-${id}`);
-    await pin(code);await press("login-submit");
+    await pin(code);
   };
   const create=async(role:string,name:string,code:string)=>{
     await press(`role-${role}`);await label("new-account-name",name);
@@ -34,12 +34,21 @@ export async function roleFlow(app:App, stage:Stage=async()=>{}) {
       await label("customer-note","Không thêm hành");
       await stage("03c-food-options");
       await press("save-options");
-    } else {await press("CF03");}
+    } else {
+      await press("image-add-CF03");has("1 món · Tại quầy");await press("CF03");
+      has("2 món · Tại quầy");
+      await press("decrease-CF03");
+      has("1 món · Tại quầy");expect(app.texts()).toContain("35.000 ₫");
+      await press("decrease-CF03");
+      has("0 món · Tại quầy");
+      await press("CF03");
+    }
     expect(app.texts()).toContain(transfer?"123.000 ₫":"35.000 ₫");
-    await app.press("role:button[Thanh toán]");
+    await app.press("role:button[Xem đơn]");
     if(transfer){
       has("Size M · Đường 50% · Đá 50%");
-      has("Size L · Đường 30% · Đá 100% · Trân châu");
+      has("Size L · Đường 30% · Đá 100%");
+      has("Trân châu");
       has("Ghi chú: Để riêng topping");
       has("Thêm trứng");
       await press("edit-line-1");
@@ -51,18 +60,22 @@ export async function roleFlow(app:App, stage:Stage=async()=>{}) {
     if(transfer){
       await press("open-prebill");
       has("CHƯA THANH TOÁN");
-      has("TỔNG: 123.000 ₫");
+      has("TỔNG:");has("123.000 ₫");
       expect(app.texts()).not.toContain("Mã đơn #0001");
       has("Quán Trà Mây");has("ĐT: 0000000000");has("Ngày giờ:");has("Nhân viên: Lan");
       expect(app.texts()).not.toContain("Đã in mô phỏng phiếu tạm tính.");
       await stage("03d-prebill-preview");
-      await press("close-print-preview");
       await press("direct-prebill");
       await app.waitFor("text:Đã in mô phỏng phiếu tạm tính.");
       expect(app.texts()).not.toContain("Xem trước · 58 mm");
       has("Xác nhận đã nhận");
       await stage("03e-prebill-printed");
-      await app.press("Chuyển khoản / QR");
+      await press("payment-options");
+      expect(app.texts()).not.toContain("Tiền mặt khách đưa");
+    } else {
+      await press("payment-options");
+      await app.press("Tiền mặt");
+      await press("apply-payment");
     }
     await stage(transfer?"04-transfer":"06-cash");
     await app.press("Xác nhận đã nhận");
@@ -70,29 +83,33 @@ export async function roleFlow(app:App, stage:Stage=async()=>{}) {
     if(transfer){
       expect(app.texts()).not.toContain("Đã in mô phỏng phiếu đã thanh toán.");
       expect(app.texts()).not.toContain("Xem trước · 58 mm");
-      await press("open-paid-bill");
+      await app.press("Doanh thu ca");await press("order-details-1");await press("receipt-preview-1");
       has("PHIẾU ĐÃ THANH TOÁN");
       has("Mã đơn #0001");
       has("Quán Trà Mây");has("ĐT: 0000000000");has("Ngày giờ:");has("Nhân viên: Lan");
       expect(app.texts()).not.toContain("Đã in mô phỏng phiếu đã thanh toán.");
       await stage("04b-paid-bill");
       await press("close-print-preview");
-      await press("direct-paid-bill");
+      await press("order-details-1");await press("reprint-1");
       await app.waitFor("text:Đã in mô phỏng phiếu đã thanh toán.");
       expect(app.texts()).not.toContain("Xem trước · 58 mm");
-      has("Món ăn");
-      has("Xem hóa đơn");
-      await stage("04c-paid-printed");
+      await press("receipt-preview-1");
+      has("Mã đơn #0001");
+      await press("close-print-preview");
+      await app.press("Bán hàng");has("Món ăn");await stage("04c-paid-printed");
     }
     await app.press("Doanh thu ca");
     expect(app.texts()).toContain(transfer?"Tổng thu: 123.000 ₫":"Tổng thu: 35.000 ₫");
   };
 
-  await label("manager-name","Quan Ly");await pin("193527");await press("login-submit");
-  await pin("193527");await press("login-submit");
+  await label("manager-name","Quan Ly");await pin("193527");await press("setup-submit");
+  await pin("193527");await press("setup-submit");
   expect(app.texts()).toContain("Quản lý · Quan Ly");
+  for (const section of ["Thực thu hôm nay","Ca trực hôm nay","Giỏ đang bán","Đơn hôm nay"]) {
+    expect(app.texts()).toContain(section);
+  }
   await stage("01-manager-home");
-  await press("manager-printer");
+  await press("manager-settings");await press("manager-printer");
   await app.clear("id:shop-name");await label("shop-name","Quán Trà Mây");
   await label("shop-phone","0000000000");await press("shop-save");
   expect(app.texts()).toContain("Đã lưu thông tin cửa hàng.");
@@ -100,14 +117,25 @@ export async function roleFlow(app:App, stage:Stage=async()=>{}) {
   await press("manager-home");
   await press("manager-pos");
   expect(app.texts()).toContain("Cà phê sữa đá");
-  await app.press("role:button[Quản lý]");
-  await press("admin-accounts");
+  await press("CF03");
+  await press("manager-shortcut");
+  expect(app.texts()).toContain("Chỉ xem");
+  expect(app.texts()).toContain("35.000 ₫");
+  await press("manager-pos");
+  expect(app.texts()).toContain("1 món · Tại quầy");
+  await press("decrease-CF03");
+  await press("manager-shortcut");
+  await press("manager-settings");await press("admin-accounts");
   await create("staff","Lan","283624"); await create("staff","Bao","372819"); await create("accountant","Minh","538271");
   expect(app.texts()).toContain("Minh · Kế toán");
   await stage("02-accounts");
   await press("logout");
 
-  await press("role-manager");await pin("283624");await press("login-submit");
+  await press("role-manager");
+  expect(app.texts()).not.toContain("Đăng nhập");
+  await pin("28362");
+  expect(app.texts()).not.toContain("Mã PIN không đúng.");
+  await pin("4");
   expect(app.texts()).toContain("Mã PIN không đúng.");
   await stage("03-denied-pin");
   await login("staff",2,"283624");await sale(true);
@@ -117,13 +145,13 @@ export async function roleFlow(app:App, stage:Stage=async()=>{}) {
 
   await login("staff",3,"372819");await sale(false);
   expect(app.texts()).not.toContain("Tổng thu: 158.000 ₫");
-  expect(app.texts()).not.toContain("#0001 · 123.000 ₫");
+  expect(app.texts()).not.toContain("#0001 · Chuyển khoản / QR");
   await stage("07-staff-b");
   await press("logout");
 
   await login("staff",2,"283624");await app.press("Doanh thu ca");
   expect(app.texts()).toContain("Tổng thu: 123.000 ₫");
-  expect(app.texts()).not.toContain("#0002 · 35.000 ₫");
+  expect(app.texts()).not.toContain("#0002 · Tiền mặt");
   await press("end-shift");
   await label("cash-counted","0");await press("confirm-end-shift");
   expect(app.texts()).toContain("Tổng thu: 0 ₫");
@@ -133,9 +161,9 @@ export async function roleFlow(app:App, stage:Stage=async()=>{}) {
   await login("accountant",4,"538271");
   expect(app.texts()).toContain("Kế toán · Minh");
   expect(app.texts()).toContain("Tổng thu: 158.000 ₫");
-  expect(app.texts()).toContain("Tiền mặt: 35.000 ₫");
-  expect(app.texts()).toContain("Chuyển khoản: 123.000 ₫");
-  expect(app.texts()).not.toContain("Thanh toán");
+  expect(app.texts()).toContain("Tiền mặt");expect(app.texts()).toContain("35.000 ₫");
+  expect(app.texts()).toContain("CK / QR");expect(app.texts()).toContain("123.000 ₫");
+  expect(app.texts()).not.toContain("Xem đơn");
   expect(app.texts()).not.toContain("In hóa đơn");
   expect(app.texts()).not.toContain("Kết ca");
   expect(app.texts()).not.toContain("Quản lý tài khoản");

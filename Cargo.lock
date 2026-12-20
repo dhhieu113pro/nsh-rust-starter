@@ -1818,6 +1818,7 @@ name = "nsh-app-nsh-rust-starter"
 version = "0.4.0"
 dependencies = [
  "argon2",
+ "base64",
  "env_logger",
  "nsh-base",
  "nsh-core",
