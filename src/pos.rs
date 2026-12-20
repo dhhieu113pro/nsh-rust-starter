@@ -689,7 +689,14 @@ pub fn front(db:Stored<Orders>, session:Stored<Session>, cart:SalesCart, logout:
                         ).collect::<Vec<_>>();
                         if matches.is_empty() {return view().p(px(18.)).child(label(if products.with(|rows|rows.is_empty()){"Mở Tổng Quan → Sản phẩm → + để thêm sản phẩm đầu tiên."}else{"Không tìm thấy sản phẩm."},14.,MUTED)).into_element();}
                         let small=compact();
-                        view().grid().grid_cols(3).gap(px(if small {6.}else{11.})).p(px(2.))
+                        let columns=match window().width.0 {
+                            w if w<360. => 2,
+                            w if w<660. => 3,
+                            w if w<850. => 4,
+                            w if w<1040. => 5,
+                            _ => 6,
+                        };
+                        view().grid().grid_cols(columns).gap(px(if small {6.}else{11.})).p(px(2.))
                             .child(matches.into_iter().map(|(i,d)|{
                                 let n:u32=selected.iter().filter(|l|l.item.code==d.code).map(|l|u32::from(l.count)).sum();
                                 let line = menu_line(&selected, &d.code);

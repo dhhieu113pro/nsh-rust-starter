@@ -112,7 +112,7 @@ fn photo_sheet(db:Stored<Orders>,photo:Signal<Option<SharedString>>,open:Signal<
         .child(view().h(px((window().height.0*0.66).min(500.))).rounded(px(18.)).bg(crate::theme::surface(WHITE)).p(px(10.)).gap(px(8.))
             .child(view().items_center().child(view().w(px(38.)).h(px(4.)).rounded(px(2.)).bg(crate::theme::surface(0xcad6e3))))
             .child(heading("Chọn ảnh có sẵn"))
-            .child(scroll().flex_1().min_h(px(0.)).child(view().grid().grid_cols(3).gap(px(6.))
+            .child(scroll().flex_1().min_h(px(0.)).child(view().grid().grid_cols(if window().width.0>=690.{5}else{3}).gap(px(6.))
                 .child(extras.iter().map(|&(key,name)|{
                     let src:SharedString=format!("art:{key}").into();
                     let current=selected.as_ref()==Some(&src);
@@ -369,7 +369,7 @@ pub fn screen(db:Stored<Orders>,session:Stored<Session>)->AnyElement{
                 }
                 let options=assigned.get(); let is_active=active.get(); let selected=group_id.get();
                 let fallback=category.get().artwork(&code.get_untracked());
-                view().flex_1().min_h(px(0.)).gap(px(8.))
+                view().flex_1().min_h(px(0.)).w_full().max_w(px(820.)).self_center().gap(px(8.))
                     .child(view().flex_row().items_center().justify_between()
                         .child(strong_title(if editing{"Sửa sản phẩm"}else{"Thêm sản phẩm"}))
                         .child(option("item-active",if is_active{"Đang bán".into()}else{"Tạm ngừng".into()},is_active,move||active.update(|v|*v=!*v))))
@@ -455,7 +455,7 @@ pub fn screen(db:Stored<Orders>,session:Stored<Session>)->AnyElement{
                 let selected=category.get();
                 let count=groups.iter().find(|g|Some(g.id)==id).map_or(0,|g|g.count);
                 let confirm=deleting.get();
-                view().flex_1().min_h(px(0.)).gap(px(8.))
+                view().flex_1().min_h(px(0.)).w_full().max_w(px(820.)).self_center().gap(px(8.))
                     .child(strong_title(if id.is_some(){"Sửa danh mục"}else{"Thêm danh mục"}))
                     .child(scroll().flex_1().child(card()
                         .child(view().flex_row().items_center().gap(px(8.))
@@ -499,7 +499,7 @@ pub fn screen(db:Stored<Orders>,session:Stored<Session>)->AnyElement{
             }
             Edit::Topping(id)=>{
                 let enabled=active.get();
-                view().flex_1().min_h(px(0.)).gap(px(8.))
+                view().flex_1().min_h(px(0.)).w_full().max_w(px(820.)).self_center().gap(px(8.))
                     .child(view().flex_row().justify_between().items_center()
                         .child(strong_title(if id.is_some(){"Sửa topping"}else{"Thêm topping"}))
                         .child(option("topping-active",if enabled{"Đang bán".into()}else{"Tạm ngừng".into()},enabled,move||active.update(|v|*v=!*v))))
