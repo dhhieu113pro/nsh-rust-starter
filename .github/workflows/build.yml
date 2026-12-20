@@ -16,7 +16,8 @@ jobs:
   package:
     name: ${{ matrix.target }}
     runs-on: ${{ matrix.os }}
-    timeout-minutes: 45
+    # Windows builds the headless and desktop runners separately on a cold cache.
+    timeout-minutes: ${{ matrix.target == 'windows' && 75 || 45 }}
     strategy:
       fail-fast: false
       matrix:
