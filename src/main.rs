@@ -18,6 +18,9 @@ fn main() -> impl std::process::Termination {
             title: "Vie POS".to_owned(),
             #[cfg(any(target_os = "linux", target_os = "windows"))]
             app_id: "dev.vieai.viepos".to_owned(),
+            #[cfg(target_os = "windows")]
+            size: (1100, 740),
+            #[cfg(not(target_os = "windows"))]
             size: (480, 640),
             ..Default::default()
         },
