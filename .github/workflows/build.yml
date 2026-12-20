@@ -61,6 +61,9 @@ jobs:
         if: matrix.target == 'ios-simulator'
         run: |
           if [ "$(uname -m)" = arm64 ]; then rustup target add aarch64-apple-ios-sim; else rustup target add x86_64-apple-ios; fi
+      - name: Data, accounting and permission tests
+        if: matrix.target == 'linux'
+        run: cargo test --locked --lib
       - name: Interactive UI smoke test (headless)
         run: nsh test App.test.tsx
       - name: Native GTK window test

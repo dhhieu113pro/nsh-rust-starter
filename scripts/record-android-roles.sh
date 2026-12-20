@@ -28,6 +28,11 @@ if [[ "${RECORD_DISCOUNT:-}" == true ]]; then
   video=Vie-POS-Android-Giam-Gia.mp4
   stages=(01-fixed 02-percent 03-quote 04-receipt 05-cash 06-refund)
 fi
+if [[ "${RECORD_OWNER:-}" == true ]]; then
+  test_file=NativeRecord.test.tsx
+  video=Vie-POS-Android-Owner-Checkout.mp4
+  stages=(01-menu 02-cart 03-history)
+fi
 remote=/sdcard/vie-pos-test.mp4
 "${a[@]}" shell rm -f "$remote"
 "${a[@]}" shell settings put system show_touches 1
