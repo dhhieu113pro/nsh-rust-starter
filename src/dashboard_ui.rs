@@ -97,70 +97,21 @@ pub(crate) fn manager_page(page: Signal<Page>, header: impl IntoElement, content
 
 fn bottom_tabs(page: Signal<Page>) -> View {
     let current = page.get();
-    view()
-        .grid()
-        .grid_cols(5)
-        .gap(px(3.))
-        .p(px(5.))
-        .bg(crate::theme::surface(WHITE))
-        .rounded(px(17.))
-        .shadow_sm()
-        .child(
-            [
-                ("manager-home", "Tổng Quan", "Tổng Quan", Icon::Home, Page::Home, GREEN),
-                (
-                    "manager-pos",
-                    "Bán hàng",
-                    "Mở quầy bán hàng",
-                    Icon::Cart,
-                    Page::Pos,
-                    GREEN,
-                ),
-                (
-                    "manager-report",
-                    "Báo cáo",
-                    "Báo cáo doanh thu",
-                    Icon::Report,
-                    Page::Reports,
-                    BLUE,
-                ),
-                (
-                    "manager-catalog",
-                    "Sản phẩm",
-                    "Quản lý sản phẩm",
-                    Icon::Menu,
-                    Page::Catalog,
-                    0xc05e17,
-                ),
-                ("manager-settings","Cài đặt","Cài đặt",Icon::Settings,Page::Settings,0x7053b7),
-            ]
-            .into_iter()
-            .map(move |(id, label, name, icon, target, color)| {
-                let primary = target == current ||
-                    (target==Page::Settings && matches!(current,Page::Printer(_)|Page::Wifi(_)|Page::ShopInfo|Page::ShopSettings(_)));
-                button()
-                    .test_id(id)
-                    .accessibility_label(Some(name.into()))
-                    .min_h(px(55.))
-                    .rounded(px(12.))
-                    .bg(crate::theme::surface(if primary { GREEN } else { WHITE }))
-                    .items_center()
-                    .justify_center()
-                    .active(|s| s.opacity(0.72))
-                    .on_press(move || page.set(target))
-                    .child(
-                        view()
-                            .items_center()
-                            .gap(px(5.))
-                            .child(icon.draw(if primary { WHITE } else { color }, 21.))
-                            .child(bold(
-                                label,
-                                if window().width.0 < 380. { 10. } else if window().width.0 < 560. { 11. } else { 13. },
-                                if primary { WHITE } else { INK },
-                            )),
-                    )
-            }),
-        )
+    crate::tab_bar::bar(5).child(
+        [
+            ("manager-home", "Tổng Quan", "Tổng Quan", Icon::Home, Page::Home),
+            ("manager-report", "Báo cáo", "Báo cáo doanh thu", Icon::Report, Page::Reports),
+            ("manager-pos", "Bán hàng", "Mở quầy bán hàng", Icon::Add, Page::Pos),
+            ("manager-catalog", "Sản phẩm", "Quản lý sản phẩm", Icon::Menu, Page::Catalog),
+            ("manager-settings", "Cài đặt", "Cài đặt", Icon::Settings, Page::Settings),
+        ]
+        .into_iter()
+        .map(move |(id, label, name, icon, target)| {
+            let selected = target == current || (target == Page::Settings
+                && matches!(current, Page::Printer(_) | Page::Wifi(_) | Page::ShopInfo | Page::ShopSettings(_)));
+            crate::tab_bar::tab(id, label, name, icon, selected, move || page.set(target))
+        }),
+    )
 }
 
 fn income(data: &Dashboard, selection: Signal<Option<usize>>) -> View {

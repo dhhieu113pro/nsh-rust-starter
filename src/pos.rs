@@ -740,17 +740,20 @@ pub fn front(db:Stored<Orders>, session:Stored<Session>, cart:SalesCart, logout:
                             .on_press(move || {sheet.set(None);review.set(true);})
                             .accessibility_label(Some("Xem đơn".into())).items_center().justify_center().child(content("checkout","Xem đơn".into(),WHITE,13.)))).into_element()
             }))
-            .child(when(move||print.get().is_none(),move||view().flex_row().gap(px(6.)).rounded(px(14.)).bg(crate::theme::surface(WHITE)).p(px(5.)).shadow_sm()
-                .child(view().flex_1().child(dynamic(move ||cta("sales-tab","Bán hàng",if !archive.get()&&!held_queue.get(){GREEN}else{WHITE},if !archive.get()&&!held_queue.get(){WHITE}else{NAVY},move ||{edit.set(None);fault.set(String::new());archive.set(false);held_queue.set(false);}))))
-                .child(view().flex_1().child(dynamic(move||chip("held-list","Đơn giữ",held_queue.get(),move||{
-                    edit.set(None);fault.set(String::new());archive.set(false);held_queue.set(true);
-                }))))
-                .child(view().flex_1().child(dynamic(move ||cta("report-tab","Doanh thu",if archive.get(){GREEN}else{WHITE},if archive.get(){WHITE}else{NAVY},move ||{edit.set(None);fault.set(String::new());archive.set(true);held_queue.set(false);}))))
-                .child(view().flex_1().child({
-                    let manager=session.get().role()==Role::Manager;
-                    let (id,title,icon)=if manager {("manager-shortcut","Tổng Quan",Icon::Home)}else{("logout","Đăng xuất",Icon::Logout)};
-                    button().test_id(id).accessibility_label(Some(title.into())).min_h(px(44.)).items_center().justify_center()
-                        .on_press(move||if manager {manager_home()} else {logout()})
-                        .child(view().items_center().gap(px(2.)).child(icon.draw(NAVY,20.)).child(strong(title,11.,NAVY)))
-                }))))).into_element()
+            .child(when(move||print.get().is_none(),move||dynamic(move||{
+                use crate::tab_bar::{bar,tab};
+                let manager=session.get().role()==Role::Manager;
+                let (id,title,icon)=if manager {("manager-shortcut","Tổng Quan",Icon::Home)}else{("logout","Đăng xuất",Icon::Logout)};
+                let switch=move|held,report|{
+                    edit.set(None);
+                    fault.set(String::new());
+                    archive.set(report);
+                    held_queue.set(held);
+                };
+                bar(4)
+                    .child(tab("sales-tab","Bán hàng","Bán hàng",Icon::Cart,!archive.get()&&!held_queue.get(),move||switch(false,false)))
+                    .child(tab("held-list","Đơn giữ","Đơn giữ",Icon::Pause,held_queue.get(),move||switch(true,false)))
+                    .child(tab("report-tab","Doanh thu","Doanh thu",Icon::Report,archive.get(),move||switch(false,true)))
+                    .child(tab(id,title,title,icon,false,move||if manager {manager_home()} else {logout()}))
+            })))).into_element()
 }

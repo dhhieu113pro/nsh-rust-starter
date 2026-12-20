@@ -230,8 +230,7 @@ pub fn content(id: &str, title: SharedString, color: u32, size: f32) -> AnyEleme
         _ if id.starts_with("account-") => Some(User),
         _ if id.starts_with("resume-held-") => Some(History),
         _ if id.starts_with("void-reason-") => Some(Tag),
-        "manager-pos" | "sales-tab" | "checkout" => Some(Cart),
-        "manager-report" | "report-tab" => Some(Report),
+        "checkout" => Some(Cart),
         "manager-printer" | "open-prebill" => Some(Print),
         "manager-catalog" => Some(Menu),
         "admin-accounts" | "create-account" => Some(User),
@@ -239,7 +238,7 @@ pub fn content(id: &str, title: SharedString, color: u32, size: f32) -> AnyEleme
         "item-new" | "topping-new" => Some(Add),
         "item-preview" => Some(Eye),
         "item-save" | "topping-save" | "printer-save" | "shop-save" | "confirm-hold" => Some(Save),
-        "hold-cart" | "held-list" => Some(Pause),
+        "hold-cart" => Some(Pause),
         "open-discount" => Some(Percent),
         "void-cart" | "confirm-void" => Some(Trash),
         "apply-discount" | "apply-payment" | "confirm-payment" | "confirm-end-shift" => Some(Check),
@@ -263,10 +262,7 @@ pub fn content(id: &str, title: SharedString, color: u32, size: f32) -> AnyEleme
     };
     if (window().width.0 < 455. && matches!(id,"catalog-items"|"catalog-groups"|"catalog-toppings")) || matches!(
         id,
-        "sales-tab"
-            | "held-list"
-            | "report-tab"
-            | "open-discount"
+        "open-discount"
             | "open-prebill"
             | "hold-cart"
             | "void-cart"
@@ -277,7 +273,6 @@ pub fn content(id: &str, title: SharedString, color: u32, size: f32) -> AnyEleme
             .child(icon.draw(color, 20.))
             .child(label.text_size(px(
                 if (380.0..440.0).contains(&window().width.0)
-                    && !matches!(id, "sales-tab" | "held-list" | "report-tab")
                 {
                     10.
                 } else {

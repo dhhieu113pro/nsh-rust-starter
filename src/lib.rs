@@ -13,6 +13,7 @@ mod orders;
 mod operations;
 mod portal;
 mod theme;
+mod tab_bar;
 mod shops;
 mod personal;
 mod pos;
@@ -59,11 +60,23 @@ pub fn App() -> impl IntoElement {
             .filter(|s| s.width.0 > 0. && s.height.0 > 0.)
             .map(|s| launch_size(s.width.0, s.height.0))
             .unwrap_or((1100., 740.));
-        window.default_size(size(px(width), px(height)))
+        use nsh_core::desktop::{TitleBarControls, TitleBarOptions, TitleBarStyle, WindowAttributes};
+        let mut bar = TitleBarOptions::default();
+        bar.style = TitleBarStyle::Hidden;
+        bar.controls = TitleBarControls::App;
+        let mut attrs = WindowAttributes::default();
+        attrs.title_bar = Some(bar);
+        window.attributes(attrs).default_size(size(px(width), px(height)))
             .default_position(nsh_core::desktop::WindowPosition::Center)
     };
-    window.content(|| match open_local() {
-        Ok(db) => portal::root(stored(db)),
-        Err(e) => view().p_safe_area().p(px(18.)).child(text(format!("Không mở được SQLite: {e}"))).into_element(),
+    window.content(|| {
+        let content = match open_local() {
+            Ok(db) => portal::root(stored(db)),
+            Err(e) => view().p_safe_area().p(px(18.))
+                .child(text(format!("Không mở được SQLite: {e}"))).into_element(),
+        };
+        #[cfg(target_os = "windows")]
+        let content = portal::windows_frame(content);
+        content
     })
 }

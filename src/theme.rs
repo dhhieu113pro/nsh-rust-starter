@@ -40,6 +40,9 @@ fn ink(c: u32) -> u32 {
 }
 fn fill(c: u32) -> u32 {
     match c {
+        0xfdfefe => 0x292f38,
+        0xe0f4ec => 0x48505a,
+        0xe1ebf4 => 0x424b57,
         0xeaf2f8 | 0xeaf3fa => 0x0e1929,
         0xf8fcff => 0x121f32,
         0xffffff => 0x1c2c41,

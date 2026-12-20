@@ -79,6 +79,41 @@ pub fn root(db:Stored<Orders>)->AnyElement{
     })).into_element()
 }
 
+#[cfg(target_os = "windows")]
+pub fn windows_frame(content: AnyElement) -> AnyElement {
+    use nsh_core::desktop::{WindowControl, WindowMode};
+    use nsh_core::element::desktop::current_window;
+    let wide = || window().width.0 >= 1100.;
+    let inset = move || px(if wide() { 136. } else { 0. });
+    let controls = dynamic(move || {
+        let zoomed = current_window().state().is_some_and(|s| s.mode == WindowMode::Maximized);
+        let control = |kind: WindowControl, name: &'static str, glyph: &'static str| {
+            let hover = if kind == WindowControl::Close { 0xee444455 } else { 0x8498ad44 };
+            view().window_control(kind).accessible(true).label(SharedString::from(name))
+                .w(px(40.)).h(px(34.)).rounded(px(10.))
+                .items_center().justify_center().hover(move |s| s.bg(rgba(hover)))
+                .child(line(glyph, 18., NAVY))
+        };
+        view().absolute().right(px(8.)).top(px(if wide() { 20. } else { 5. }))
+            .flex_row().rounded(px(12.)).bg(crate::theme::surface(WHITE))
+            .child(control(WindowControl::Minimize, "Thu nhỏ", "−"))
+            .child(if zoomed { control(WindowControl::Maximize, "Khôi phục", "❐") }
+                   else { control(WindowControl::Maximize, "Phóng to", "□") })
+            .child(control(WindowControl::Close, "Đóng", "×"))
+    });
+    // Keep the mounted page and its form state when crossing the width breakpoint.
+    view().flex_1().bg(crate::theme::surface(BG))
+        .child(view().flex_1().px(inset).pt(move || px(if wide() { 0. } else { 44. })).child(content))
+        .child(view().absolute().top(px(0.)).left(px(0.))
+            .w(move || px(if wide() { 136. } else { (window().width.0 - 128.).max(0.) }))
+            .h(move || px(if wide() { 74. } else { 44. }))
+            .window_drag(true).flex_row().items_center().pl(px(14.)).gap(px(8.))
+            .child(app_logo(28.)).child(strong("Vie POS", 15., NAVY)))
+        .child(view().absolute().top(px(0.)).right(px(0.)).w(px(128.))
+            .h(move || px(if wide() { 74. } else { 44. })).window_drag(true))
+        .child(controls).into_element()
+}
+
 fn app_logo(side:f32)->impl IntoElement {
     use base64::Engine;
     static LOGO:std::sync::OnceLock<String>=std::sync::OnceLock::new();
