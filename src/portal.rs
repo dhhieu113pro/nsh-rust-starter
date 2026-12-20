@@ -79,6 +79,15 @@ pub fn root(db:Stored<Orders>)->AnyElement{
     })).into_element()
 }
 
+fn app_logo(side:f32)->impl IntoElement {
+    use base64::Engine;
+    static LOGO:std::sync::OnceLock<String>=std::sync::OnceLock::new();
+    let uri=LOGO.get_or_init(||format!("data:image/png;base64,{}",
+        base64::engine::general_purpose::STANDARD.encode(include_bytes!("../assets/icons/vie-pos-128.png"))));
+    view().w(px(side)).h(px(side)).rounded(px(side*0.24)).overflow_hidden()
+        .child(image(nsh_core::element::ImageSrc::from(SharedString::from(uri.as_str()))).w_full().h_full())
+}
+
 fn login(db:Stored<Orders>,who:Signal<Option<Session>>)->AnyElement{
     let accounts=match db.with(|d|d.accounts()){Ok(a)=>a,Err(e)=>return base(paper().child(line(e,14.,NAVY)))};
     if accounts.is_empty(){return welcome(db,who,None);}
@@ -89,7 +98,7 @@ fn login(db:Stored<Orders>,who:Signal<Option<Session>>)->AnyElement{
     let error=signal(String::new());
     let shop=db.with(|d|Orders::read_shop(&d.0)).map(|s|s.name).unwrap_or_else(|_|"Vie POS".into());
     let header=view().gap(px(10.)).items_center()
-        .child(view().w_full().flex_row().items_center().justify_between().child(view().w(px(44.))).child(Icon::Shield.draw(GREEN,38.)).child(crate::theme::toggle(true)))
+        .child(view().w_full().flex_row().items_center().justify_between().child(view().w(px(44.))).child(app_logo(48.)).child(crate::theme::toggle(true)))
         .child(strong(shop,23.,NAVY))
         .child(line("Đăng nhập chủ cửa hàng",14.,MUTED))
         .child((owners.len()>1).then(||dynamic(move||view().flex_row().flex_wrap().gap(px(6.))
@@ -155,7 +164,7 @@ fn welcome(db:Stored<Orders>,who:Signal<Option<Session>>,adding:Option<(Hub,crat
         match step.get(){
             0=>frame.child(panel
                 .child(view().bg(crate::theme::surface(NAVY)).rounded(px(18.)).p(px(16.)).gap(px(5.))
-                    .child(view().flex_row().items_center().gap(px(5.)).child(view().flex_1().child(strong(if adding.is_some(){"Thêm cửa hàng"}else{"Chào mừng đến với Vie POS"},20.,WHITE))).child(crate::theme::toggle(true)))
+                    .child(view().flex_row().items_center().gap(px(9.)).child(app_logo(40.)).child(view().flex_1().child(strong(if adding.is_some(){"Thêm cửa hàng"}else{"Chào mừng đến với Vie POS"},20.,WHITE))).child(crate::theme::toggle(true)))
                     .child(line("Tạo cửa hàng cá nhân  ·  Bước 1/3",13.,0x8de5ca)))
                 .child(strong("Tên cửa hàng",14.,NAVY))
                 .child(field("shop-name","Tên cửa hàng",name))

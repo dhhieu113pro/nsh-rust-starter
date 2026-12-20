@@ -69,7 +69,6 @@ pub enum Icon {
     Leaf,
     Blend,
     Food,
-    Shield,
     User,
     Report,
     Cart,
@@ -126,7 +125,6 @@ impl Icon {
             Cup => {
                 "M4 9h13v6a5 5 0 0 1-5 5H9a5 5 0 0 1-5-5ZM17 10h1a3 3 0 0 1 0 6h-1M7 3v2m4-2v2m4-2v2"
             }
-            Shield => "M12 2 4 5v6q0 7 8 11 8-4 8-11V5ZM8.5 12l2.5 2.5 5-5",
             User => "M16 7a4 4 0 1 1-8 0 4 4 0 1 1 8 0ZM4 21v-2q0-5 8-5t8 5v2",
             Report => "M3 3v18h18M8 16v-4m5 4V5m5 11V9",
             Cart => {

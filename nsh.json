@@ -1,5 +1,6 @@
 {
   "name": "Vie POS",
+  "icon": "assets/icons/vie-pos.png",
   "id": "dev.vieai.viepos",
   "version": "0.4.0",
   "build": 4,
