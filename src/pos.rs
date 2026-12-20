@@ -280,7 +280,7 @@ pub fn front(db:Stored<Orders>, session:Stored<Session>, logout:impl Fn()+Copy+'
                             .child(input().test_id("cash-tendered").value(move||tender.get()).on_change(move|v:&str|tender.set(v.to_owned()))
                                 .placeholder("Để trống nếu khách đưa đủ").min_h(px(42.)).px(px(10.)).rounded(px(9.)).bg(rgb(BG)))
                             .child(dynamic(move|| {
-                                let Some(total)=due else{return label("Sửa giảm giá để tính tiền thối.",13.,0xb42a29);}; let raw=tender.get();
+                                let Some(total)=due else{return label("Sửa giảm giá để tính tiền thối.".to_owned(),13.,0xb42a29);}; let raw=tender.get();
                                 let output=if raw.trim().is_empty(){dong(0)}else{match crate::operations::amount(&raw){
                                     Ok(n) if n>=total=>dong(n-total), Ok(n)=>format!("còn thiếu {}",dong(total-n)), Err(_)=>"số tiền không hợp lệ".into(),
                                 }};
