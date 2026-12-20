@@ -224,9 +224,9 @@ fn welcome(db:Stored<Orders>,who:Signal<Option<Session>>,adding:Option<(Hub,crat
                     .child(button().test_id("exit-demo").accessibility_label(Some("Thoát mô phỏng".into()))
                         .min_h(px(40.)).min_w(px(44.)).items_center().justify_center().rounded(px(11.)).bg(crate::theme::surface(0x28435e))
                         .on_press(move||back(1)).child(Icon::Close.draw(WHITE,19.)))
-                    .child(view().flex_1().min_w(px(0.)).flex_row().gap(px(5.)).items_center().justify_center()
+                    .child(dynamic(move||view().flex_1().min_w(px(0.)).flex_row().gap(px(5.)).items_center().justify_center()
                         .child((window().width.0>=360.).then(||Icon::Eye.draw(0x62e7c2,17.)))
-                        .child(strong(if window().width.0<460.{"Bạn đang xem\nmô phỏng mẫu"}else{"Bạn đang xem mô phỏng mẫu"},12.,WHITE)))
+                        .child(strong(if window().width.0<460.{"Bạn đang xem\nmô phỏng mẫu"}else{"Bạn đang xem mô phỏng mẫu"},12.,WHITE))))
                     .child(button().test_id("keep-demo").accessibility_label(Some("Chọn ngành này".into()))
                         .min_h(px(40.)).px(px(10.)).rounded(px(11.)).bg(crate::theme::surface(GREEN))
                         .items_center().justify_center().on_press(move||{
