@@ -1,0 +1,37 @@
+name: Native UI recordings
+on:
+  push:
+    branches: [proof/ios-video]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+  actions: read
+
+env:
+  CARGO_PROFILE_DEV_DEBUG: "0"
+  CARGO_PROFILE_RELEASE_LTO: "false"
+
+jobs:
+  ios:
+    runs-on: macos-15
+    timeout-minutes: 55
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: native-shell/setup-nsh@v1
+        with:
+          version: v0.10.1
+          components: ios
+      - name: Ensure FFmpeg is available
+        run: command -v ffprobe >/dev/null && command -v ffmpeg >/dev/null || brew install ffmpeg
+      - name: Test and record the iPhone simulator
+        run: bash scripts/record-native-ios.sh
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: so-don-ios-simulator-recording
+          path: test-recordings/
+          if-no-files-found: error
+          retention-days: 7
