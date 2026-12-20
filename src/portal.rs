@@ -1,6 +1,6 @@
 use nsh_base::{button,input};
 use nsh_core::prelude::*;
-use crate::shops::Hub;
+use crate::shops::{Hub,ShopSettings};
 use crate::auth::{Role,Session};
 use crate::orders::{dong,Orders,Payment};
 use crate::icons::{content,Icon};
@@ -96,10 +96,9 @@ fn login(db:Stored<Orders>,who:Signal<Option<Session>>)->AnyElement{
     let selected=signal(first.id);
     let typed=signal(String::new());
     let error=signal(String::new());
-    let shop=db.with(|d|Orders::read_shop(&d.0)).map(|s|s.name).unwrap_or_else(|_|"Vie POS".into());
     let header=view().gap(px(10.)).items_center()
         .child(view().w_full().flex_row().items_center().justify_between().child(view().w(px(44.))).child(app_logo(48.)).child(crate::theme::toggle(true)))
-        .child(strong(shop,23.,NAVY))
+        .child(dynamic(move||strong(db.with(|d|crate::shops::login_shop_name(d,selected.get())),23.,NAVY)))
         .child(line("Đăng nhập chủ cửa hàng",14.,MUTED))
         .child((owners.len()>1).then(||dynamic(move||view().flex_row().flex_wrap().gap(px(6.))
             .child(owners.iter().map(|a|{
@@ -292,11 +291,11 @@ fn welcome(db:Stored<Orders>,who:Signal<Option<Session>>,adding:Option<(Hub,crat
     })
 }
 #[derive(Clone,Copy,PartialEq,Eq)]
-pub(crate) enum Page{Home,Pos,Reports,Printer,Wifi,Catalog,Settings,Shops,AddShop}
+pub(crate) enum Page{Home,Pos,Reports,Printer(Option<i64>),Wifi(Option<i64>),Catalog,Settings,Shops,AddShop,ShopSettings(i64),ShopInfo}
 
-fn wifi_settings(db:Stored<Orders>,session:Stored<Session>,page:Signal<Page>)->AnyElement {
-    let back=action("wifi-back","Quay lại",false,move||page.set(Page::Settings));
-    let (name,key)=match db.with(|d|d.wifi(&session.get())){
+fn wifi_settings(target:ShopSettings,page:Signal<Page>,back_to:Page)->AnyElement {
+    let back=action("wifi-back","Quay lại",false,move||page.set(back_to));
+    let (name,key)=match target.with(|d,s|d.wifi(s)){
         Ok(data)=>data,
         Err(e)=>return view().child(line(e,14.,NAVY)).child(back).into_element(),
     };
@@ -322,32 +321,109 @@ fn wifi_settings(db:Stored<Orders>,session:Stored<Session>,page:Signal<Page>)->A
                     .bg(crate::theme::surface(if shown{GREEN}else{WHITE}))
                     .child(Icon::Eye.draw(if shown{WHITE}else{NAVY},20.)).on_press(move||visible.set(!shown))
             })))
-        .child(line("Chỉ lưu trên thiết bị này. Để trống cả hai ô rồi lưu để xóa Wi-Fi.",13.,MUTED))
+        .child(line("Chỉ lưu cho cửa hàng này. Để trống cả hai ô rồi lưu để xóa Wi-Fi.",13.,MUTED))
         .child(text(move||status.get()).text_color(crate::theme::foreground(NAVY)).text_size(px(14.)))
         .child(view().grid().grid_cols(2).gap(px(7.)).child(back)
             .child(action("wifi-save","Lưu Wi-Fi",true,move||{
                 visible.set(false);
-                status.set(match db.with(|d|d.set_wifi(&session.get(),&ssid.get(),&password.get())){
+                status.set(match target.with(|d,s|d.set_wifi(s,&ssid.get(),&password.get())){
                     Ok(()) if ssid.get().trim().is_empty()=>"Đã xóa Wi-Fi.".into(),
                     Ok(())=>"Đã lưu Wi-Fi.".into(),Err(e)=>e,
                 });
             }))).into_element()
 }
 
-fn settings_menu(page:Signal<Page>,can_switch:bool)->AnyElement {
-    view().gap(px(8.)).child(crate::theme::toggle(false))
-        .child(can_switch.then(||action("my-shops","Cửa hàng của tôi",false,move||page.set(Page::Shops)))).child([
-        ("manager-wifi","Wi-Fi cửa hàng","Tên mạng và mật khẩu cho khách",Icon::Wifi,Page::Wifi,0x246bdf),
-        ("manager-printer","Cửa hàng & máy in","Thông tin trên phiếu và kết nối máy in",Icon::Print,Page::Printer,0x176e83),
-    ].into_iter().map(move|(id,title,hint,icon,target,color)|{
-        button().test_id(id).accessibility_label(Some(title.into())).rounded(px(14.)).bg(crate::theme::surface(WHITE))
-            .active(|s|s.opacity(0.75)).on_press(move||page.set(target))
-            .child(view().w_full().flex_row().items_center().p(px(12.)).gap(px(10.))
-                .child(view().w(px(42.)).h(px(42.)).rounded(px(12.)).bg(crate::theme::surface(BG)).items_center().justify_center()
-                    .child(icon.draw(color,22.)))
-                .child(view().flex_1().min_w(px(0.)).gap(px(3.)).child(strong(title,16.,NAVY)).child(line(hint,12.,MUTED)))
-                .child(Icon::Chevron.draw(MUTED,18.)))
-    })).into_element()
+pub(crate) fn shop_badge(name:Signal<String>)->View {
+    view().test_id("store-name").flex_row().min_w(px(0.)).gap(px(5.)).items_center()
+        .child(Icon::Store.draw(GREEN,16.))
+        .child(text(move||name.get()).flex_1().min_w(px(0.)).truncate()
+            .font_weight(FontWeight::BOLD).text_size(px(13.)).text_color(crate::theme::foreground(GREEN)))
+}
+
+pub(crate) fn store_bar(title:impl Into<SharedString>,shop:Signal<String>)->View {
+    let title=title.into();
+    view().flex_row().items_center().gap(px(6.)).min_h(px(28.))
+        .child(dynamic(move||{
+            let compact=window().width.0<400.;
+            let stacked=title=="Tổng Quan" && window().width.0<420.;
+            let labels=view().flex_1().min_w(px(0.));
+            let labels=if stacked {labels.gap(px(2.))} else {labels.flex_row().items_center().gap(px(10.))};
+            labels.child(strong(title.clone(),if compact{16.}else{18.},NAVY))
+                .child(if stacked {shop_badge(shop)} else {shop_badge(shop).flex_1()})
+        }))
+}
+
+fn settings_menu(page:Signal<Page>,can_switch:bool,selected:Option<i64>,target:ShopSettings)->AnyElement {
+    let wifi=match target.with(|d,s|d.wifi(s)){
+        Ok((name,_)) if !name.is_empty()=>name,
+        Ok(_)=>"Chưa đặt tên mạng".into(),
+        Err(_)=>"Không đọc được Wi-Fi".into(),
+    };
+    let printer=match target.with(|d,s|d.printer(s)){
+        Ok(Some(addr))=>addr.to_string(),
+        Ok(None)=>"In mô phỏng".into(),
+        Err(_)=>"Không đọc được máy in".into(),
+    };
+    let mut rows=vec![
+        ("manager-wifi","Wi-Fi cửa hàng",wifi,Icon::Wifi,Page::Wifi(selected),0x246bdf),
+        ("manager-printer","Máy in hóa đơn",printer,Icon::Print,Page::Printer(selected),0x176e83),
+    ];
+    if selected.is_none(){
+        rows.insert(0,("shop-info","Thông tin cửa hàng","Tên và số điện thoại trên phiếu".into(),Icon::Store,Page::ShopInfo,GREEN));
+    }
+    view().gap(px(8.))
+        .child((selected.is_none() && can_switch).then(||action("my-shops","Cửa hàng của tôi",false,move||page.set(Page::Shops))))
+        .child(strong("Thiết lập riêng của cửa hàng",14.,NAVY))
+        .child(rows.into_iter().map(move|(id,title,hint,icon,destination,color)|{
+            button().test_id(id).accessibility_label(Some(title.into())).rounded(px(14.)).bg(crate::theme::surface(WHITE))
+                .active(|s|s.opacity(0.75)).on_press(move||page.set(destination))
+                .child(view().w_full().flex_row().items_center().p(px(12.)).gap(px(10.))
+                    .child(view().w(px(42.)).h(px(42.)).rounded(px(12.)).bg(crate::theme::surface(BG)).items_center().justify_center()
+                        .child(icon.draw(color,22.)))
+                    .child(view().flex_1().min_w(px(0.)).gap(px(3.)).child(strong(title,16.,NAVY)).child(line(hint,12.,MUTED)))
+                    .child(Icon::Chevron.draw(MUTED,18.)))
+        }))
+        .child(selected.is_none().then(||view().gap(px(6.)).pt(px(8.))
+            .child(strong("Dùng chung trên thiết bị",14.,NAVY)).child(crate::theme::toggle(false))))
+        .child(selected.map(|_|action("settings-back","Quay lại",false,move||page.set(Page::Shops))))
+        .into_element()
+}
+
+fn settings_page(p:Page,page:Signal<Page>,db:Stored<Orders>,state:Stored<Session>,hub:Option<Hub>,
+    logout:impl Fn()+Copy+'static)->AnyElement {
+    let (title,selected)=match p {
+        Page::ShopSettings(id)=>("Cài đặt cửa hàng",Some(id)),
+        Page::Wifi(id)=>("Wi-Fi cửa hàng",id),
+        Page::Printer(id)=>("Máy in hóa đơn",id),
+        Page::ShopInfo=>("Thông tin cửa hàng",None),
+        _=>("Cài đặt",None),
+    };
+    let active=hub.map(|h|h.active.get_untracked());
+    let target=match hub {
+        Some(h)=>ShopSettings::Shop(h,selected.unwrap_or_else(||h.active.get_untracked())),
+        None=>ShopSettings::Demo(db,state),
+    };
+    let back=selected.map_or(Page::Settings,Page::ShopSettings);
+    let name=match target.with(|d,s|d.shop(s)){
+        Ok(shop)=>signal(shop.name),
+        Err(e)=>return base(paper().child(line(e,14.,NAVY))
+            .child(action("settings-back","Quay lại",false,move||page.set(Page::Settings)))),
+    };
+    let details=match p {
+        Page::Wifi(_)=>wifi_settings(target,page,back),
+        Page::Printer(_)=>view().gap(px(8.)).child(crate::print_ui::printer_settings(target))
+            .child(action("settings-back","Quay lại",false,move||page.set(back))).into_element(),
+        Page::ShopInfo=>view().gap(px(8.)).child(crate::print_ui::shop_info(db,state,name))
+            .child(action("settings-back","Quay lại",false,move||page.set(Page::Settings))).into_element(),
+        _=>settings_menu(page,hub.is_some(),selected,target),
+    };
+    let content=paper()
+        .child((selected.is_some() && selected!=active).then(||{
+            let selling=db.with(|d|d.shop(&state.get())).map(|s|s.name).unwrap_or_default();
+            line(format!("Quầy đang bán: {selling}"),13.,MUTED)
+        })).child(details);
+    crate::dashboard_ui::manager_page(page,store_bar(title,name)
+        .child(action("logout","Đăng xuất",false,logout)),view().p(px(10.)).child(content))
 }
 
 fn shop_list(hub:Hub,cart:crate::pos::SalesCart,page:Signal<Page>)->AnyElement{
@@ -355,19 +431,25 @@ fn shop_list(hub:Hub,cart:crate::pos::SalesCart,page:Signal<Page>)->AnyElement{
     let current=hub.active.get_untracked();
     view().flex_1().p_safe_area().bg(crate::theme::surface(BG))
         .child(view().flex_1().w_full().max_w(px(620.)).self_center().gap(px(10.)).p(px(12.))
-            .child(strong("Cửa hàng của tôi",22.,NAVY))
-            .child(line("Chọn cửa hàng để mở quầy và xem báo cáo.",13.,MUTED))
+            .child(store_bar("Cửa hàng của tôi",signal(entries.iter().find(|e|e.id==current).map(|e|e.name.clone()).unwrap_or_default())))
+            .child(line("Chọn tên để mở quầy hoặc bánh răng để chỉnh Wi-Fi và máy in.",13.,MUTED))
             .child(error_label(hub.error))
             .child(scroll().flex_1().child(view().gap(px(8.)).child(entries.into_iter().map(move|e|{
                 let active=e.id==current;
                 let art=crate::personal::INDUSTRIES.iter().find(|(name,_)|*name==e.industry).map(|(_,ids)|ids[0]).unwrap_or(24);
-                button().test_id(&format!("shop-{}",e.id)).accessibility_label(Some(e.name.clone().into()))
+                let settings_label=format!("Cài đặt {}",e.name);
+                view().flex_row().gap(px(6.)).items_center()
+                    .child(button().flex_1().min_w(px(0.)).test_id(&format!("shop-{}",e.id)).accessibility_label(Some(e.name.clone().into()))
                     .rounded(px(16.)).p(px(10.)).bg(crate::theme::surface(if active{ACTIVE}else{WHITE}))
                     .on_press(move||{if active{page.set(Page::Home);}else if let Err(e)=hub.switch(e.id,cart){hub.error.set(e);}})
                     .child(view().flex_row().items_center().gap(px(10.))
                         .child(crate::catalog_ui::thumbnail(format!("industry:{art}").into(),50.))
-                        .child(view().flex_1().gap(px(4.)).child(strong(e.name,16.,NAVY)).child(line(e.industry,13.,MUTED)))
-                        .child(if active{Icon::Check}else{Icon::Chevron}.draw(GREEN,20.)))
+                        .child(view().flex_1().min_w(px(0.)).gap(px(4.)).child(strong(e.name,16.,NAVY)).child(line(e.industry,13.,MUTED)))
+                        .child(if active{Icon::Check}else{Icon::Chevron}.draw(GREEN,20.))))
+                    .child(button().test_id(&format!("shop-settings-{}",e.id)).accessibility_label(Some(settings_label.into()))
+                        .w(px(50.)).h(px(50.)).rounded(px(14.)).bg(crate::theme::surface(WHITE))
+                        .items_center().justify_center().on_press(move||page.set(Page::ShopSettings(e.id)))
+                        .child(Icon::Settings.draw(GREEN,21.)))
             }))))
             .child(view().grid().grid_cols(2).gap(px(6.))
                 .child(action("back-shops","Quay lại",false,move||page.set(Page::Home)))
@@ -379,35 +461,21 @@ fn signed_in(db:Stored<Orders>,s:Session,who:Signal<Option<Session>>,demo:Option
     let cart=crate::pos::SalesCart::new(db,state);
     if let Some(hub)=hub{hub.restore(cart);}
     let logout=move||{if let Some(h)=hub{cart.clear_preview(db,state);h.leave();who.set(None);return;}cart.clear_preview(db,state);if let Some(step)=demo{step.set(1);}else{who.set(None);}};
+    let bar=move|title:&'static str|store_bar(title,signal(db.with(|d|d.shop(&state.get())).map(|s|s.name).unwrap_or_default()));
     let page=signal(match role{Role::Manager=>Page::Home,Role::Staff=>Page::Pos,Role::Accountant=>Page::Reports});
     view().flex_1().child(dynamic(move||match page.get(){
         Page::AddShop if hub.is_some()=>welcome(db,who,Some((hub.unwrap(),cart,page))),
         Page::Shops if hub.is_some()=>shop_list(hub.unwrap(),cart,page),
         Page::Pos=>crate::pos::front(db,state,cart,logout,move||page.set(Page::Home)),
         Page::Home if role==Role::Manager=>crate::dashboard_ui::home(db,state,page,logout,hub.is_some()),
-        Page::Reports if role==Role::Manager=>crate::dashboard_ui::manager_page(page,
-            view().w_full().max_w(px(900.)).self_center().p(px(12.)).child(report(db,state,None))),
-        Page::Catalog if role==Role::Manager=>crate::dashboard_ui::manager_page(page,crate::catalog_ui::screen(db,state)),
-        p=>{
-            let current=state.get();
-            let details=match p {
-                Page::Settings if role==Role::Manager=>settings_menu(page,hub.is_some()),
-                Page::Wifi if role==Role::Manager=>wifi_settings(db,state,page),
-                Page::Printer if role==Role::Manager=>crate::print_ui::settings(db,state),
-                Page::Reports=>report(db,state,None),
-                _=>line("Tài khoản này không có quyền thực hiện.",14.,NAVY).into_element(),
-            };
-            let title=match p {Page::Settings=>"Cài đặt".to_owned(),Page::Wifi=>"Wi-Fi cửa hàng".to_owned(),_=>format!("{} · {}",current.role().label(),current.name())};
-            let content=paper().child(view().flex_row().items_center().gap(px(6.))
-                .child(view().flex_1().min_w(px(0.)).child(strong(title,18.,NAVY)))
-                .child(action("logout","Đăng xuất",false,logout)))
-                .child(details);
-            if role==Role::Manager {
-                crate::dashboard_ui::manager_page(page,view().p(px(10.)).child(content))
-            } else {
-                base(content)
-            }
-        }
+        Page::Reports if role==Role::Manager=>crate::dashboard_ui::manager_page(page,bar("Báo cáo doanh thu"),
+            view().w_full().max_w(px(900.)).self_center().px(px(12.)).pt(px(6.)).pb(px(12.)).child(report(db,state,None))),
+        Page::Catalog if role==Role::Manager=>crate::dashboard_ui::manager_page(page,bar("Sản phẩm"),crate::catalog_ui::screen(db,state)),
+        p if role==Role::Manager=>settings_page(p,page,db,state,hub,logout),
+        Page::Reports=>base(paper()
+            .child(bar("Báo cáo doanh thu").child(action("logout","Đăng xuất",false,logout)))
+            .child(report(db,state,None))),
+        _=>base(line("Tài khoản này không có quyền thực hiện.",14.,NAVY)),
     })).into_element()
 }
 
@@ -445,11 +513,10 @@ pub fn report(db:Stored<Orders>,session:Stored<Session>,print:Option<(Signal<Opt
                let total=sums.count;
                let (cash,transfer,card,refunded)=(sums.cash,sums.transfer,sums.card,sums.refunds);
                view().gap(px(8.))
-                .child(strong("Báo cáo doanh thu",20.,NAVY))
                 .child(view().grid().grid_cols(2).gap(px(6.))
                     .child(action("report-today","Hôm nay",!all&&today==selected,move||switch(None,false)))
                     .child(action("report-all","Từ ngày đầu",all,move||switch(None,true))))
-                .child(line(format!("{} · {title}",db.with(|d|d.shop(&session.get())).map(|s|s.name).unwrap_or_default()),13.,MUTED))
+                .child(line(title,13.,MUTED))
                 .child(view().rounded(px(17.)).bg(crate::theme::surface(NAVY)).p(px(14.)).gap(px(6.))
                     .child(view().flex_row().items_center()
                         .child(view().flex_1().child(strong("Thu ròng",14.,0x62e7c2)))

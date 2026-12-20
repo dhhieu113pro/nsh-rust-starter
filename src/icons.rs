@@ -217,7 +217,7 @@ pub fn content(id: &str, title: SharedString, color: u32, size: f32) -> AnyEleme
         "printer-reset" => Some(Refresh),
         "item-preview-back" => Some(Edit),
         "welcome-next" => Some(Chevron),
-        "welcome-back" | "setup-back" | "cancel-shop" | "back-shops" | "wifi-back" => Some(Back),
+        "welcome-back" | "setup-back" | "cancel-shop" | "back-shops" | "wifi-back" | "settings-back" => Some(Back),
         "wifi-save" => Some(Save),
         "start-demo" => Some(Eye),
         "start-empty" => Some(Add),

@@ -69,7 +69,7 @@ fn tool(id: &str, title: &'static str, icon: Icon, go: impl Fn() + 'static) -> i
         .child(icon.draw(INK, 20.))
 }
 
-pub(crate) fn manager_page(page: Signal<Page>, content: impl IntoElement) -> AnyElement {
+pub(crate) fn manager_page(page: Signal<Page>, header: impl IntoElement, content: impl IntoElement) -> AnyElement {
     let content=if page.get()==Page::Catalog {
         view().flex_1().min_h(px(0.)).w_full().max_w(px(1240.)).self_center().px(px(10.)).pt(px(8.)).child(content).into_element()
     }else{
@@ -80,6 +80,8 @@ pub(crate) fn manager_page(page: Signal<Page>, content: impl IntoElement) -> Any
         .p_safe_area()
         .bg(crate::theme::surface(PALE))
         .text_color(crate::theme::foreground(INK))
+        .child(view().w_full().max_w(px(if page.get()==Page::Catalog {1240.} else {1060.}))
+            .self_center().px(px(12.)).pt(px(8.)).child(header))
         .child(content)
         .child(
             view()
@@ -135,7 +137,7 @@ fn bottom_tabs(page: Signal<Page>) -> View {
             .into_iter()
             .map(move |(id, label, name, icon, target, color)| {
                 let primary = target == current ||
-                    (target==Page::Settings && matches!(current,Page::Printer|Page::Wifi));
+                    (target==Page::Settings && matches!(current,Page::Printer(_)|Page::Wifi(_)|Page::ShopInfo|Page::ShopSettings(_)));
                 button()
                     .test_id(id)
                     .accessibility_label(Some(name.into()))
@@ -370,40 +372,22 @@ pub fn home(
         }
     };
     set_interval(std::time::Duration::from_secs(10), refresh);
+    let shop = signal(db.with(|d|d.shop(&session.get())).map(|s|s.name).unwrap_or_default());
     manager_page(
         page,
+        crate::portal::store_bar("Tổng Quan", shop)
+            .child(can_switch.then(||tool("switch-shop","Cửa hàng của tôi",Icon::Store,move||page.set(Page::Shops))))
+            .child(tool("dashboard-refresh","Làm mới",Icon::Refresh,move||{
+                selected.set(None);
+                refresh();
+            }))
+            .child(tool("logout", "Đăng xuất", Icon::Logout, logout)),
         view()
             .w_full()
             .max_w(px(1060.))
             .self_center()
             .p(px(12.))
             .gap(px(12.))
-            .child(
-                row()
-                    .child(
-                        view()
-                            .flex_1()
-                            .min_w(px(0.))
-                            .gap(px(2.))
-                            .child(bold("Tổng Quan", 21., INK))
-                            .child(txt(
-                                db.with(|d|d.shop(&session.get())).map(|s|s.name).unwrap_or_default(),
-                                13.,
-                                MUTED,
-                            )),
-                    )
-                    .child(can_switch.then(||tool("switch-shop","Cửa hàng của tôi",Icon::Store,move||page.set(Page::Shops))))
-                    .child(tool(
-                        "dashboard-refresh",
-                        "Làm mới",
-                        Icon::Refresh,
-                        move || {
-                            selected.set(None);
-                            refresh();
-                        },
-                    ))
-                    .child(tool("logout", "Đăng xuất", Icon::Logout, logout)),
-            )
             .child(dynamic(move || {
                 let d = match data.get() {
                     Ok(d) => d,

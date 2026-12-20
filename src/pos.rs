@@ -231,7 +231,7 @@ impl SalesCart {
 }
 
 pub fn front(db:Stored<Orders>, session:Stored<Session>, cart:SalesCart, logout:impl Fn()+Copy+'static, manager_home:impl Fn()+Copy+'static)->AnyElement {
-    let shop_name=stored(db.with(|d|d.shop(&session.get())).map(|s|s.name).unwrap_or_default());
+    let shop_name=signal(db.with(|d|d.shop(&session.get())).map(|s|s.name).unwrap_or_default());
     let products=match db.with(|d|d.products(&session.get())) {
         Ok(rows)=>stored(rows.into_iter().filter(|p|p.active).collect::<Vec<_>>()),
         Err(e)=>return view().p_safe_area().p(px(18.)).child(label(e,15.,TEXT)).child(cta("back-menu","Quay lại",WHITE,NAVY,logout)).into_element(),
@@ -300,35 +300,29 @@ pub fn front(db:Stored<Orders>, session:Stored<Session>, cart:SalesCart, logout:
         && !archive.get();
     view().flex_1().p_safe_area().bg(crate::theme::surface(BG)).text_color(crate::theme::foreground(TEXT))
         .child(view().flex_1().w_full().max_w(px(1060.)).self_center().px(px(12.)).py(px(9.)).gap(px(8.))
-            .child(when(move||!archive.get(),move||view().flex_row().items_center().gap(px(8.)).rounded(px(16.)).p(px(7.)).bg(crate::theme::surface(WHITE)).shadow_sm()
-                .child(dynamic(move || {
-                    let sales = on_sales_screen();
-                    let menu = sales && !review.get();
-                    let checkout = sales && review.get();
-                    let small = compact();
-                    view().flex_1().min_w(px(0.)).flex_row().items_center().gap(px(8.))
-                        .child((!checkout || !small).then(|| view().w(px(40.)).h(px(40.)).rounded(px(13.)).bg(crate::theme::surface(GREEN)).items_center().justify_center().child(Icon::Cart.draw(WHITE,24.))))
-                        .child((!sales || !small).then(|| view().min_w(px(0.)).max_w(px(210.)).gap(px(2.))
-                            .child(strong(shop_name.get(),17.,TEXT))
-                            .child(label(format!("{} · {}",session.get().name(),session.get().role().label()),10.,GREEN))))
-                        .child(checkout.then(|| {
-                            let title = if let Some(key) = current_held.get() {
-                                format!("Đơn giữ #{:04}", key.id)
-                            } else {
-                                "Thanh toán".to_owned()
-                            };
-                            view().flex_1().min_w(px(0.)).flex_row().items_center().gap(px(10.))
-                                .child(strong(title,if small {18.} else {21.},TEXT))
-                                .child(small.then(||view().flex_1().items_end().child(label(shop_name.get(),12.,MUTED))))
-                        }))
-                        .child(menu.then(|| view().flex_1().min_w(px(0.)).flex_row().items_center().rounded(px(11.)).bg(crate::theme::surface(BG)).px(px(10.)).gap(px(6.))
-                            .child(Icon::Search.draw(MUTED,18.))
-                            .child(input().text_color(crate::theme::foreground(0x13253c)).placeholder_color(crate::theme::hint(0x52677d)).test_id("menu-search").flex_1().min_w(px(0.)).min_h(px(44.))
-                                .value(move ||search.get()).on_change(move |s:&str|search.set(s.to_owned()))
-                                .placeholder(if window().width.0 < 370. {"Tìm sản phẩm…"} else {"Tìm tên, mã sản phẩm…"})
-                                .text_size(px(14.)).text_color(crate::theme::foreground(TEXT)).placeholder_color(crate::theme::hint(MUTED)).bg(crate::theme::surface(BG)))))
-                }))
-                ))
+            .child(dynamic(move||{
+                if !on_sales_screen() || review.get() {
+                    let title=if print.get().is_some() {"Phiếu bán hàng".to_owned()}
+                        else if archive.get() {"Báo cáo doanh thu".to_owned()}
+                        else if held_queue.get() {"Đơn đang giữ".to_owned()}
+                        else if edit.get().is_some() {"Tùy chọn sản phẩm".to_owned()}
+                        else if let Some(key)=current_held.get() {format!("Đơn giữ #{:04}",key.id)}
+                        else {"Thanh toán".to_owned()};
+                    return crate::portal::store_bar(title,shop_name).into_element();
+                }
+                let small=compact();
+                view().flex_row().items_center().gap(px(8.)).rounded(px(16.)).p(px(7.)).bg(crate::theme::surface(WHITE)).shadow_sm()
+                    .child(view().w(px(if small{(window().width.0*0.36).min(165.)}else{210.})).min_w(px(0.)).gap(px(2.))
+                        .child(crate::portal::shop_badge(shop_name))
+                        .child(label("Bán hàng",11.,MUTED)))
+                    .child(view().flex_1().min_w(px(0.)).flex_row().items_center().rounded(px(11.)).bg(crate::theme::surface(BG)).px(px(10.)).gap(px(6.))
+                        .child(Icon::Search.draw(MUTED,18.))
+                        .child(input().test_id("menu-search").flex_1().min_w(px(0.)).min_h(px(44.))
+                            .value(move ||search.get()).on_change(move |s:&str|search.set(s.to_owned()))
+                            .placeholder(if small {"Tìm sản phẩm…"} else {"Tìm tên, mã sản phẩm…"})
+                            .text_size(px(14.)).text_color(crate::theme::foreground(TEXT)).placeholder_color(crate::theme::hint(MUTED)).bg(crate::theme::surface(BG))))
+                    .into_element()
+            }))
             .child(when(move||print.get().is_none()&&!printer.message.get().is_empty(),move||
                 view().rounded(px(9.)).px(px(10.)).py(px(4.)).bg(crate::theme::surface(WHITE))
                     .child(label(printer.message.get(),12.,NAVY))))
@@ -376,7 +370,6 @@ pub fn front(db:Stored<Orders>, session:Stored<Session>, cart:SalesCart, logout:
             } else if held_queue.get() {
                 let available=basket.get().is_empty()&&current_held.get().is_none();
                 view().flex_1().min_h(px(0.)).gap(px(8.))
-                    .child(strong("Đơn đang giữ",20.,TEXT))
                     .child(label(if available{"Chọn đơn để mở lại. Chưa thu tiền."}
                         else{"Giỏ đang có đơn. Hãy giữ hoặc xử lý đơn hiện tại trước khi mở đơn khác."},13.,MUTED))
                     .child(when(move||!fault.get().is_empty(),move||label(fault.get(),13.,0xb42a29)))
@@ -740,7 +733,7 @@ pub fn front(db:Stored<Orders>, session:Stored<Session>, cart:SalesCart, logout:
                     })))
                     .child(view().flex_row().items_center().justify_between().gap(px(6.)).rounded(px(16.)).p(px(10.)).bg(crate::theme::surface(NAVY)).shadow_md()
                         .child(view().min_w(px(0.)).gap(px(3.))
-                            .child(text(move ||format!("{} món · {}",details(&basket.get()).0,shop_name.get())).text_size(px(11.)).text_color(crate::theme::foreground(0xc5d4eb)))
+                            .child(text(move ||format!("{} món",details(&basket.get()).0)).text_size(px(11.)).text_color(crate::theme::foreground(0xc5d4eb)))
                             .child(text(move ||dong(details(&basket.get()).1)).text_size(px(21.)).font_weight(FontWeight::BOLD).text_color(crate::theme::foreground(WHITE))))
                         .child(button().disabled(move || details(&basket.get()).0==0).min_h(px(44.)).rounded(px(12.)).px(px(12.))
                             .bg(move ||rgb(if details(&basket.get()).1==0 {0x666a70}else{GREEN})).active(|s|s.opacity(0.8))

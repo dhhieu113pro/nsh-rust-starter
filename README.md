@@ -22,8 +22,10 @@
 
 ## Nhiều cửa hàng và giao diện
 
-- Nhấn biểu tượng cửa hàng trên Dashboard hoặc **Cài đặt → Cửa hàng của tôi → Thêm cửa hàng**. Chọn ngành và dùng danh mục mẫu hoặc tạo từ đầu. Các cửa hàng dùng chung PIN chủ cửa hàng trên thiết bị.
-- Mỗi cửa hàng có sản phẩm, máy in, đơn giữ, hóa đơn và báo cáo riêng. Chuyển qua lại trong cùng phiên sẽ khôi phục giỏ đang bán. Để giữ giỏ qua lần đăng xuất hoặc đóng ứng dụng, chọn **Giữ đơn** trước khi thoát.
+- Nhấn biểu tượng cửa hàng trên **Tổng Quan** hoặc **Cài đặt → Cửa hàng của tôi → Thêm cửa hàng**. Chọn ngành và dùng danh mục mẫu hoặc tạo từ đầu. Các cửa hàng dùng chung PIN chủ cửa hàng trên thiết bị.
+- Tên trên thanh đầu trang cho biết dữ liệu đang xem thuộc cửa hàng nào. Trong **Cửa hàng của tôi**, chọn tên để chuyển quầy hoặc nhấn bánh răng cạnh từng cửa hàng để chỉnh **Wi-Fi cửa hàng** và **Máy in hóa đơn** riêng mà vẫn giữ quầy đang bán. Khi chỉnh cửa hàng khác, dòng **Quầy đang bán** cho biết quầy nào đang hoạt động.
+- Cửa hàng mới bắt đầu với Wi-Fi trống và chế độ in mô phỏng. Chỉ máy in của quầy đang bán được dùng khi in. Tên mạng và mật khẩu dành cho khách được lưu trong dữ liệu cục bộ của cửa hàng. Xóa Wi-Fi hoặc chuyển về in mô phỏng chỉ áp dụng cho cửa hàng đang chỉnh.
+- Mỗi cửa hàng có sản phẩm, đơn giữ, hóa đơn và báo cáo riêng. Chuyển qua lại trong cùng phiên sẽ khôi phục giỏ đang bán. Để giữ giỏ qua lần đăng xuất hoặc đóng ứng dụng, chọn **Giữ đơn** trước khi thoát.
 - Khi sao lưu, đóng ứng dụng rồi lưu cả thư mục dữ liệu có `orders.sqlite3` và các tệp `shop-*.sqlite3` bên cạnh. Tệp chính giữ danh sách cửa hàng.
 - Đổi **Sáng/Tối** ở màn hình chào mừng, đăng nhập hoặc **Cài đặt → Giao diện**. Lựa chọn dùng chung cho các cửa hàng trên máy. Giấy in vẫn có nền trắng.
 

@@ -17,39 +17,48 @@ fn choice(id:&str,t:&str,primary:bool,action:impl Fn()+'static)->impl IntoElemen
         .child(crate::icons::content(id,t.to_owned().into(),if primary{WHITE}else{NAVY},14.))
 }
 
-pub fn settings(db:Stored<Orders>,s:Stored<Session>)->AnyElement{
-    let existing=db.with(|d|d.printer(&s.get()));
-    let (initial,msg) = match existing { Ok(value) => (value,String::new()), Err(e)=>(None,e) };
-    let ip=signal(initial.map(|a|a.ip().to_string()).unwrap_or_default());
-    let port=signal(initial.map(|a|a.port().to_string()).unwrap_or("9100".into()));
-    let status=signal(msg);
+fn field(id:&str, hint:&str,value:Signal<String>)->impl IntoElement {
+    input().text_color(crate::theme::foreground(0x13253c)).placeholder_color(crate::theme::hint(0x52677d)).test_id(id).placeholder(hint.to_string()).value(move||value.get())
+            .on_change(move|v:&str|value.set(v.to_string())).min_h(px(44.)).px(px(10.)).rounded(px(10.))
+            .bg(crate::theme::surface(WHITE)).text_color(crate::theme::foreground(NAVY))
+}
+
+pub fn shop_info(db:Stored<Orders>,s:Stored<Session>,saved_name:Signal<String>)->AnyElement{
+    let status=signal(String::new());
     let shop=db.with(|d|d.shop(&s.get())).unwrap_or_default();
     let store_name=signal(shop.name);let phone=signal(shop.phone);
-    let field=|id:&str, hint:&str,value:Signal<String>|
-        input().text_color(crate::theme::foreground(0x13253c)).placeholder_color(crate::theme::hint(0x52677d)).test_id(id).placeholder(hint.to_string()).value(move||value.get())
-            .on_change(move|v:&str|value.set(v.to_string())).min_h(px(44.)).px(px(10.)).rounded(px(10.))
-            .bg(crate::theme::surface(WHITE)).text_color(crate::theme::foreground(NAVY));
     view().gap(px(9.)).child(label("Thông tin trên phiếu",20.))
         .child(field("shop-name","Tên cửa hàng",store_name))
         .child(field("shop-phone","Số điện thoại cửa hàng",phone))
         .child(choice("shop-save","Lưu thông tin cửa hàng",true,move||{
             status.set(match db.with(|d|d.set_shop(&s.get(),&store_name.get(),&phone.get())){
-                Ok(())=>"Đã lưu thông tin cửa hàng.".into(),Err(e)=>e});
+                Ok(())=>{saved_name.set(store_name.get().trim().to_owned());"Đã lưu thông tin cửa hàng.".into()},Err(e)=>e});
         }))
         .child(text(move||status.get()).text_size(px(13.)))
+        .into_element()
+}
+
+pub fn printer_settings(target:crate::shops::ShopSettings)->AnyElement{
+    let existing=target.with(|d,s|d.printer(s));
+    let (initial,msg) = match existing { Ok(value) => (value,String::new()), Err(e)=>(None,e) };
+    let ip=signal(initial.map(|a|a.ip().to_string()).unwrap_or_default());
+    let port=signal(initial.map(|a|a.port().to_string()).unwrap_or("9100".into()));
+    let status=signal(msg);
+    view().gap(px(9.))
         .child(label("Máy in hóa đơn · 58 mm",20.))
         .child(label("Mặc định mô phỏng. Chỉ gửi khi nhân viên mở phiếu và bấm in. Không tự in lúc thanh toán.",13.))
         .child(label("Tùy chọn: máy in nhiệt ESC/POS trên cùng mạng Wi-Fi hoặc LAN.",13.))
         .child(field("printer-ip","Địa chỉ IP, ví dụ 192.168.1.100",ip))
         .child(field("printer-port","Cổng TCP (thường là 9100)",port))
         .child(choice("printer-save","Lưu máy in LAN",true,move||{
-            status.set(match printing::endpoint(&ip.get(),&port.get()).and_then(|a|db.with(|d|d.set_printer(&s.get(),Some(a)))){
+            status.set(match printing::endpoint(&ip.get(),&port.get()).and_then(|a|target.with(|d,s|d.set_printer(s,Some(a)))){
                 Ok(())=>"Đã bật máy in LAN.".into(),Err(e)=>e});
         }))
         .child(choice("printer-reset","Dùng mô phỏng",false,move||{
-            status.set(match db.with(|d|d.set_printer(&s.get(),None)){
+            status.set(match target.with(|d,s|d.set_printer(s,None)){
                 Ok(())=>{ip.set(String::new());port.set("9100".into());"Đang dùng mô phỏng.".into()},Err(e)=>e});
         }))
+        .child(text(move||status.get()).text_size(px(13.)).text_color(crate::theme::foreground(NAVY)))
         .into_element()
 }
 

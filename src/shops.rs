@@ -11,6 +11,81 @@ use std::{collections::HashMap, path::PathBuf};
 mod tests {
     use super::*;
     #[test]
+    fn editing_another_shops_devices_preserves_the_register() {
+        let dir = tempfile::tempdir().unwrap();
+        let file = dir.path().join("orders.sqlite3");
+        let mut primary = Orders::open(Some(&file)).unwrap();
+        let owner = crate::personal::create(&mut primary, "Mode", 1, "193527", None).unwrap();
+        registry(&primary, &owner).unwrap();
+        let a = "192.168.1.10:9100".parse().unwrap();
+        let b = "192.168.2.11:9101".parse().unwrap();
+        primary.set_wifi(&owner, "Fashion", "first").unwrap();
+        primary.set_printer(&owner, Some(a)).unwrap();
+        let (coffee, child) = add(&mut primary, &owner, "Coffee", 0, None).unwrap();
+        let (third, other) = add(&mut primary, &owner, "Other", 12, None).unwrap();
+        let mut cache = HashMap::from([(coffee, child)]);
+        let read = |db: &Orders, s: &Session| Ok((db.wifi(s)?, db.printer(s)?));
+        let blank = ((String::new(), String::new()), None);
+        assert_eq!(
+            with_settings(&primary, &owner, third, &other, &mut cache, coffee, read).unwrap(),
+            blank
+        );
+        with_settings(
+            &primary,
+            &owner,
+            third,
+            &other,
+            &mut cache,
+            coffee,
+            |db, s| {
+                db.set_wifi(s, "Coffee guest", "second")?;
+                db.set_printer(s, Some(b))
+            },
+        )
+        .unwrap();
+        assert_eq!(
+            with_settings(&primary, &owner, third, &other, &mut cache, third, read).unwrap(),
+            blank
+        );
+        assert_eq!(
+            with_settings(&primary, &owner, third, &other, &mut cache, 0, read).unwrap(),
+            (("Fashion".into(), "first".into()), Some(a))
+        );
+        assert!(with_settings(&primary, &owner, third, &other, &mut cache, -1, read).is_err());
+        drop(cache);
+        drop(primary);
+        let primary = Orders::open(Some(&file)).unwrap();
+        let owner = primary.login(owner.id(), Role::Manager, "193527").unwrap();
+        let mut cache = HashMap::new();
+        assert_eq!(
+            with_settings(&primary, &owner, third, &other, &mut cache, coffee, read).unwrap(),
+            (("Coffee guest".into(), "second".into()), Some(b))
+        );
+        with_settings(
+            &primary,
+            &owner,
+            third,
+            &other,
+            &mut cache,
+            coffee,
+            |db, s| {
+                db.set_wifi(s, "", "")?;
+                db.set_printer(s, None)
+            },
+        )
+        .unwrap();
+        assert_eq!(
+            read(&primary, &owner).unwrap(),
+            (("Fashion".into(), "first".into()), Some(a))
+        );
+        assert_eq!(
+            with_settings(&primary, &owner, third, &other, &mut cache, coffee, read).unwrap(),
+            blank
+        );
+        assert_eq!(registry(&primary, &owner).unwrap(), 0);
+    }
+
+    #[test]
     fn shops_are_independent_after_reopen() {
         let dir = tempfile::tempdir().unwrap();
         let file = dir.path().join("orders.sqlite3");
@@ -23,6 +98,7 @@ mod tests {
         let (id, mut child) = add(&mut primary, &owner, "Coffee", 0, Some(&coffee)).unwrap();
         assert!(add(&mut primary, &owner, "Coffee", 1, None).is_err());
         let s = auth::linked_session(&child.0).unwrap();
+        assert_eq!(login_shop_name(&primary, owner.id()), "Mode");
         let item = child.products(&s).unwrap().remove(0);
         assert_eq!(item.name, "Cà phê sữa đá");
         child
@@ -51,6 +127,7 @@ mod tests {
         let primary = Orders::open(Some(&file)).unwrap();
         let owner = primary.login(owner.id(), Role::Manager, "193527").unwrap();
         assert_eq!(registry(&primary, &owner).unwrap(), id);
+        assert_eq!(login_shop_name(&primary, owner.id()), "Coffee");
         assert_eq!(list(&primary, &owner).unwrap().len(), 2);
         assert_eq!(primary.products(&owner).unwrap()[0].name, "Áo thun");
         assert_eq!(
@@ -95,6 +172,17 @@ fn registry(db: &Orders, s: &Session) -> Result<i64, String> {
     )
     .map_err(err)
 }
+// Existing installations may not have a linked-shop registry until first login.
+pub fn login_shop_name(db: &Orders, owner: i64) -> String {
+    db.0.query_row(
+        "SELECT l.name FROM active_shop a JOIN linked_shops l
+         ON a.shop=l.id AND a.owner=l.owner WHERE a.owner=?1",
+        [owner],
+        |r| r.get(0),
+    )
+    .unwrap_or_else(|_| Orders::read_shop(&db.0).unwrap_or_default().name)
+}
+
 fn list(db: &Orders, s: &Session) -> Result<Vec<Entry>, String> {
     auth::check(&db.0, s, &[Role::Manager])?;
     let industry =
@@ -182,6 +270,68 @@ fn open_linked(primary: &Orders, s: &Session, id: i64) -> Result<Orders, String>
     let child = Orders::open(Some(&file))?;
     auth::linked_session(&child.0)?;
     Ok(child)
+}
+
+// Resolve the selected shop on every operation. Never swap the live register
+// or fall back to it when the requested shop cannot be opened.
+fn with_settings<T>(
+    primary: &Orders,
+    owner: &Session,
+    active: i64,
+    slot: &Orders,
+    cache: &mut HashMap<i64, Orders>,
+    id: i64,
+    op: impl FnOnce(&Orders, &Session) -> Result<T, String>,
+) -> Result<T, String> {
+    if !list(primary, owner)?.iter().any(|e| e.id == id) {
+        return Err(auth::DENIED.into());
+    }
+    if id == 0 {
+        return op(primary, owner);
+    }
+    let db = if id == active {
+        slot
+    } else {
+        match cache.entry(id) {
+            std::collections::hash_map::Entry::Occupied(entry) => entry.into_mut(),
+            std::collections::hash_map::Entry::Vacant(entry) => {
+                entry.insert(open_linked(primary, owner, id)?)
+            }
+        }
+    };
+    op(db, &auth::linked_session(&db.0)?)
+}
+
+#[derive(Clone, Copy)]
+pub enum ShopSettings {
+    Demo(Stored<Orders>, Stored<Session>),
+    Shop(Hub, i64),
+}
+
+impl ShopSettings {
+    pub fn with<T>(
+        self,
+        op: impl FnOnce(&Orders, &Session) -> Result<T, String>,
+    ) -> Result<T, String> {
+        match self {
+            Self::Demo(db, session) => db.with(|d| op(d, &session.get())),
+            Self::Shop(hub, id) => hub.main.with(|main| {
+                hub.slot.with(|slot| {
+                    hub.cache.with(|cache| {
+                        with_settings(
+                            main,
+                            &hub.owner.get(),
+                            hub.active.get_untracked(),
+                            slot,
+                            cache,
+                            id,
+                            op,
+                        )
+                    })
+                })
+            }),
+        }
+    }
 }
 
 #[derive(Clone, Copy)]
