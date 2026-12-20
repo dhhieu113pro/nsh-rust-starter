@@ -1,4 +1,4 @@
-# Sổ Đơn · Native Shell + Rust
+# Vie POS · Native Shell + Rust
 
 Ứng dụng thử quản lý đơn hàng, lấy cảm hứng từ hệ thống quản lý order của Bàn Cờ Số. UI viết bằng Rust với Native Shell; dữ liệu lưu bằng SQLite trên thiết bị, không gửi lên máy chủ. Repo này không thay đổi Vie-app.
 

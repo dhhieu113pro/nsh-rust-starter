@@ -6,8 +6,8 @@ mkdir -p "$proof"
 device="$(xcrun simctl list devices available -j | jq -er '[.devices[][] | select(.isAvailable != false and (.name|startswith("iPhone")))][0].udid')"
 case "$(uname -m)" in arm64) rustup target add aarch64-apple-ios-sim ;; x86_64) rustup target add x86_64-apple-ios ;; *) exit 1 ;; esac
 xcrun simctl bootstatus "$device" -b
-raw="$proof/So-Don-iOS-Raw.mp4"
-out="$proof/So-Don-iOS-Simulator.mp4"
+raw="$proof/Vie-POS-iOS-Raw.mp4"
+out="$proof/Vie-POS-iOS-Simulator.mp4"
 nsh test NativeRecord.test.tsx --target ios --device "$device" >"$proof/ios-test.log" 2>&1 &
 test_pid=$!
 rec=

@@ -6,29 +6,29 @@ device="${ANDROID_SERIAL:-$(adb devices | awk '$2=="device"{print $1;exit}')}"
 test -n "$device"
 a=(adb -s "$device")
 test_file=AndroidRecord.test.tsx
-video=So-Don-Android-3-vai-tro.mp4
+video=Vie-POS-Android-3-vai-tro.mp4
 stages=(03e-prebill-printed 04c-paid-printed 09-manager-reconcile 08-accountant-readonly)
 if [[ "${RECORD_CATALOG:-}" == true ]]; then
   test_file=AndroidCatalogRecord.test.tsx
-  video=So-Don-Android-Quan-ly-thuc-don.mp4
+  video=Vie-POS-Android-Quan-ly-thuc-don.mp4
   stages=(01-catalog 02-toppings 03-preview 04-edited 05-staff-options 06-paid-bill 07-hidden-topping 08-original-receipt)
 fi
 if [[ "${RECORD_OPERATIONS:-}" == true ]]; then
   test_file=AndroidOperationsRecord.test.tsx
-  video=So-Don-Android-Huy-Hoan-Doi-Soat.mp4
+  video=Vie-POS-Android-Huy-Hoan-Doi-Soat.mp4
   stages=(01-void 02-change 03-count 04-refund 05-refund-drawer 06-accountant)
 fi
 if [[ "${RECORD_HELD:-}" == true ]]; then
   test_file=AndroidHeldRecord.test.tsx
-  video=So-Don-Android-Giu-Don.mp4
+  video=Vie-POS-Android-Giu-Don.mp4
   stages=(01-hold 02-no-overwrite 03-next-sale 04-held-list 05-restored 06-receipt 07-cleared)
 fi
 if [[ "${RECORD_DISCOUNT:-}" == true ]]; then
   test_file=AndroidDiscountRecord.test.tsx
-  video=So-Don-Android-Giam-Gia.mp4
+  video=Vie-POS-Android-Giam-Gia.mp4
   stages=(01-fixed 02-percent 03-quote 04-receipt 05-cash 06-refund)
 fi
-remote=/sdcard/so-don-test.mp4
+remote=/sdcard/vie-pos-test.mp4
 "${a[@]}" shell rm -f "$remote"
 "${a[@]}" shell settings put system show_touches 1
 nsh test "$test_file" --target android --device "$device" >"$out/android-role-test.log" 2>&1 &

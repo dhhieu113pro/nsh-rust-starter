@@ -87,7 +87,7 @@ fn login(db:Stored<Orders>,who:Signal<Option<Session>>)->AnyElement{
     let selected=signal(first.id);
     let typed=signal(String::new());
     let error=signal(String::new());
-    let shop=db.with(|d|Orders::read_shop(&d.0)).map(|s|s.name).unwrap_or_else(|_|"Sổ Đơn".into());
+    let shop=db.with(|d|Orders::read_shop(&d.0)).map(|s|s.name).unwrap_or_else(|_|"Vie POS".into());
     let header=view().gap(px(10.)).items_center()
         .child(view().w_full().flex_row().items_center().justify_between().child(view().w(px(44.))).child(Icon::Shield.draw(GREEN,38.)).child(crate::theme::toggle(true)))
         .child(strong(shop,23.,NAVY))
@@ -155,7 +155,7 @@ fn welcome(db:Stored<Orders>,who:Signal<Option<Session>>,adding:Option<(Hub,crat
         match step.get(){
             0=>frame.child(panel
                 .child(view().bg(crate::theme::surface(NAVY)).rounded(px(18.)).p(px(16.)).gap(px(5.))
-                    .child(view().flex_row().items_center().gap(px(5.)).child(view().flex_1().child(strong(if adding.is_some(){"Thêm cửa hàng"}else{"Chào mừng đến với Sổ Đơn"},20.,WHITE))).child(crate::theme::toggle(true)))
+                    .child(view().flex_row().items_center().gap(px(5.)).child(view().flex_1().child(strong(if adding.is_some(){"Thêm cửa hàng"}else{"Chào mừng đến với Vie POS"},20.,WHITE))).child(crate::theme::toggle(true)))
                     .child(line("Tạo cửa hàng cá nhân  ·  Bước 1/3",13.,0x8de5ca)))
                 .child(strong("Tên cửa hàng",14.,NAVY))
                 .child(field("shop-name","Tên cửa hàng",name))

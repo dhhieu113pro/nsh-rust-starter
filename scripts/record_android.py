@@ -8,10 +8,10 @@ import subprocess
 import time
 import unicodedata
 
-PKG = "dev.vieai.nshstarter"
+PKG = "dev.vieai.viepos"
 OUT = pathlib.Path("test-recordings")
 OUT.mkdir(exist_ok=True)
-REMOTE = "/sdcard/nsh-so-don.mp4"
+REMOTE = "/sdcard/nsh-vie-pos.mp4"
 
 def adb(*args, capture=False):
     return subprocess.run(["adb", *args], check=True, capture_output=capture).stdout
@@ -77,7 +77,7 @@ def plus_for(title):
 
 def launch():
     adb("shell", "monkey", "-p", PKG, "-c", "android.intent.category.LAUNCHER", "1")
-    locate("Sổ Đơn", until=22)
+    locate("Vie POS", until=22)
 
 adb("shell", "wm", "size", "1080x1920")
 adb("shell", "wm", "density", "440")
@@ -113,4 +113,4 @@ finally:
         rec.wait(timeout=10)
     except subprocess.TimeoutExpired:
         rec.terminate()
-    subprocess.run(["adb", "pull", REMOTE, str(OUT / "So-Don-Android.mp4")], check=False)
+    subprocess.run(["adb", "pull", REMOTE, str(OUT / "Vie-POS-Android.mp4")], check=False)

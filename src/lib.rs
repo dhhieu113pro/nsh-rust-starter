@@ -22,7 +22,7 @@ mod print_ui;
 use nsh_core::{element::desktop::window as app_window, prelude::*};
 use orders::Orders;
 
-#[native_module("nsh-rust-starter/native")]
+#[native_module("vie-pos/native")]
 fn native(registry: &mut Registry) {
     registry.register::<App>();
 }
@@ -33,10 +33,10 @@ fn open_local() -> Result<Orders, String> {
     Orders::open(Some(&dir.join("orders.sqlite3")))
 }
 
-/// The native Sổ Đơn window.
+/// The native Vie POS window.
 #[component]
 pub fn App() -> impl IntoElement {
-    app_window().id("main").content(|| match open_local() {
+    app_window().id("main").title("Vie POS".to_owned()).content(|| match open_local() {
         Ok(db) => portal::root(stored(db)),
         Err(e) => view().p_safe_area().p(px(18.)).child(text(format!("Không mở được SQLite: {e}"))).into_element(),
     })

@@ -65,7 +65,7 @@ jobs:
       - uses: actions/upload-artifact@v4
         if: always()
         with:
-          name: ${{ github.ref_name == 'feature/pos-discount' && 'so-don-android-discount' || github.ref_name == 'feature/pos-hold' && 'so-don-android-held' || github.ref_name == 'feature/pos-operations' && 'so-don-android-operations' || github.ref_name == 'feature/menu-admin' && 'so-don-android-menu-admin' || 'so-don-android-3-roles' }}
+          name: ${{ github.ref_name == 'feature/pos-discount' && 'vie-pos-android-discount' || github.ref_name == 'feature/pos-hold' && 'vie-pos-android-held' || github.ref_name == 'feature/pos-operations' && 'vie-pos-android-operations' || github.ref_name == 'feature/menu-admin' && 'vie-pos-android-menu-admin' || 'vie-pos-android-3-roles' }}
           path: test-recordings/
           if-no-files-found: ignore
           retention-days: 7

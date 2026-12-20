@@ -4,8 +4,8 @@ $proof = Join-Path $PWD "test-recordings"
 New-Item -ItemType Directory -Force $proof | Out-Null
 $ffmpeg = (Get-Command ffmpeg -ErrorAction Stop).Source
 $ffprobe = (Get-Command ffprobe -ErrorAction Stop).Source
-$video = Join-Path $env:RUNNER_TEMP "so-don-windows-full.mp4"
-$clip = Join-Path $proof "So-Don-Windows.mp4"
+$video = Join-Path $env:RUNNER_TEMP "vie-pos-windows-full.mp4"
+$clip = Join-Path $proof "Vie-POS-Windows.mp4"
 $info = [System.Diagnostics.ProcessStartInfo]::new()
 $info.FileName = $ffmpeg
 $info.UseShellExecute = $false

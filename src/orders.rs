@@ -59,7 +59,7 @@ impl From<&Order> for Draft {
 #[derive(Clone,Debug,PartialEq,Eq)]
 pub struct Shop { pub name:String, pub phone:String }
 impl Default for Shop {
-    fn default()->Self{Self{name:"Sổ Đơn · Quầy cà phê".into(),phone:String::new()}}
+    fn default()->Self{Self{name:"Vie POS".into(),phone:String::new()}}
 }
 
 #[derive(Clone,Debug,PartialEq,Eq)]
