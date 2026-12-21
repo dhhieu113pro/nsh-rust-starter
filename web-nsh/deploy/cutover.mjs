@@ -28,14 +28,13 @@ const readOld = () => page.evaluate(() => new Promise((resolve,reject) => {
 }));
 try {
   await page.goto(origin+'/pos');
-  await show('Sẵn sàng offline');
+  await legacy.locator('button.product').first().waitFor({timeout:30000});
   await page.waitForFunction(()=>!!navigator.serviceWorker.controller);
   await legacy.locator('button.product').first().click();
   await click('Thêm món');
   await click('Thanh toán thử');
   await click('Xác nhận thanh toán thử');
-  await show('Đã thanh toán');
-  await page.waitForFunction(()=>document.querySelector('pos-app')?.textContent.includes('Đã thanh toán'));
+  await page.getByRole('heading',{name:'Đã thanh toán',exact:true}).waitFor();
   const before = await readOld();
   assert.equal(before.orders.length,1);
   console.log('PASS paid order exists in legacy browser store');
@@ -43,6 +42,7 @@ try {
 
   await symlink(release, active+'.next', 'dir');
   await rename(active+'.next',active);
+  await page.evaluate(()=>{window.__previousPosWorker=navigator.serviceWorker.controller;});
   // Script URL and scope are identical to the installed legacy registration.
   await page.evaluate(async () => {const reg=await navigator.serviceWorker.ready;await reg.update();});
   await page.waitForFunction(async ()=> (await caches.keys()).some(key=>key.startsWith('vie-pos-nsh-release-'))
@@ -51,6 +51,7 @@ try {
     const reg=await navigator.serviceWorker.getRegistration('/pos');
     return !!reg?.active && !reg.installing && !reg.waiting;
   });
+  await page.waitForFunction(()=>navigator.serviceWorker.controller && navigator.serviceWorker.controller!==window.__previousPosWorker);
   await page.goto(origin+'/pos/');
   await show('Lưu trên trình duyệt này');
   console.log('PASS returning browser switches from legacy worker to the Rust/NSH register');
@@ -59,6 +60,9 @@ try {
   await page.getByRole('link',{name:'Mở bản cũ và đơn thử cũ'}).click();
   await legacy.locator('button').first().waitFor();
   assert.deepEqual(await readOld(),before);
+  await click('Đã thanh toán');
+  await page.getByRole('heading',{name:'Đã thanh toán',exact:true}).waitFor();
+  await show('29.000');
   console.log('PASS legacy checkout data remains identical and is still accessible');
   await page.waitForTimeout(850);
 

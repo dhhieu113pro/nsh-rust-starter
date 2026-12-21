@@ -4,7 +4,7 @@ Bản thử dùng chung UI và SQLite với app Rust/NSH native. Không có UI W
 
 ## Build và kiểm thử
 
-Cần NSH CLI 0.10.1 (kèm web runtime), Rust có target `wasm32-unknown-unknown`, Clang, llvm-ar và CLI `wasm-bindgen` khớp phiên bản trong `Cargo.lock` (0.2.130 hiện tại).
+Cần NSH CLI 0.10.1 (kèm web runtime), Rust có target `wasm32-unknown-unknown`, Clang, llvm-ar và CLI `wasm-bindgen` khớp lockfile **NSH sinh khi đóng gói** (`.nsh/rust-describe/Cargo.lock`, hiện là 0.2.129). Lockfile của crate dùng để `cargo check` có thể chọn phiên bản khác.
 
 ```sh
 cargo check --locked --target wasm32-unknown-unknown

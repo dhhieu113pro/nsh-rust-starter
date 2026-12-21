@@ -25,19 +25,28 @@ if not re.search(r"<body(?:\s[^>]*)?>", html, re.I) or "</head>" not in html:
 if any(r.is_symlink() for r in args.package.rglob("*")):
     parser.error("unexpected symlink in package")
 out.mkdir(parents=True)
-shutil.copytree(args.package, out / "pos")
+shutil.copytree(args.package, out / "pos", ignore=shutil.ignore_patterns("*.br", "*.gz"))
 shutil.copytree(args.legacy / "pos-demo-assets", out / "pos-demo-assets")
 (out / "pos/legacy").mkdir()
 (out / "pos/legacy/index.html").write_text(old_html)
 shutil.copyfile(here / "register-sw.js", out / "pos/register-sw.js")
+shutil.copyfile(here / "boot.js", out / "pos/boot.js")
+html, count = re.subn(
+    r'<script type="module" src="(/pos/nsh-start\.[\w.-]+\.js)"></script>',
+    lambda m: f'<script type="module" src="/pos/boot.js" id="pos-boot" data-entry="{m[1]}"></script>',
+    html,
+)
+if count != 1:
+    parser.error("NSH startup module wasn't found in the packaged HTML")
 # The old address stays reachable as an explicitly labeled, separate dataset.
 header = ('<aside id="pos-release-nav"><a href="/pos/legacy/">Mở bản cũ và đơn thử cũ</a>'
           '<span id="pos-offline-state" role="status"></span></aside>')
+html = html.replace('<html lang="en">', '<html lang="vi">', 1)
 html = re.sub(r"(<body(?:\s[^>]*)?>)", lambda m: m[1] + header, html, count=1, flags=re.I)
 css = ('<style>#pos-release-nav{flex:none;display:flex;justify-content:space-between;gap:8px;'
        'padding:4px 10px;font:12px/1.35 system-ui;background:#162336;color:#fff}'
        '#pos-release-nav a{color:#fff}html body{display:flex;flex-direction:column}'
-       '#pos-release-nav~div{flex:1;min-height:0}</style>')
+       'html body > #app{position:relative;inset:auto;flex:1;min-height:0;overflow:hidden}</style>')
 html = html.replace("</head>", css + '<meta name="robots" content="noindex">'
                     '<script src="/pos/register-sw.js" defer></script></head>', 1)
 (out / "pos/index.html").write_text(html)
