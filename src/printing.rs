@@ -35,7 +35,7 @@ impl Slip {
     fn line(&mut self,style:Style,s:impl Into<String>) {self.row(style,s,"");}
     fn amount(&mut self,label:&str,n:i64){self.row(Amount,label,dong(n));}
 
-    #[cfg(test)]
+    #[cfg(any(test, target_arch = "wasm32"))]
     pub fn lines(&self)->Vec<String>{
         self.rows.iter().map(|r|if r.right.is_empty(){r.left.clone()}else{format!("{} {}",r.left,r.right)}).collect()
     }
