@@ -4,7 +4,6 @@ const CACHE_PREFIX = 'vie-pos-nsh-release-';
 const CACHE = CACHE_PREFIX + RELEASE.version;
 const ASSETS = new Map(RELEASE.assets.map(([path]) => [path, new URL(path, self.location.origin).href]));
 const MAIN = ['/pos', '/pos/'];
-const LEGACY = ['/pos/legacy', '/pos/legacy/'];
 
 self.addEventListener('install', event => event.waitUntil((async () => {
   const cache = await caches.open(CACHE);
@@ -25,10 +24,12 @@ self.addEventListener('fetch', event => {
   const {request} = event;
   const url = new URL(request.url);
   if (request.method !== 'GET' || url.origin !== self.location.origin) return;
-  // Keep the previous demo and its own IndexedDB usable on the same origin.
-  // Don't intercept any other page or unrelated storage.
-  let key = request.mode === 'navigate' && MAIN.includes(url.pathname) ? '/pos/'
-    : request.mode === 'navigate' && LEGACY.includes(url.pathname) ? '/pos/legacy/' : url.pathname;
+  // Retire the old demo. This does not delete anyone's browser data.
+  if (request.mode === 'navigate' && ['/pos/legacy','/pos/legacy/'].includes(url.pathname)) {
+    event.respondWith(Response.redirect(new URL('/pos/',self.location.origin),302));
+    return;
+  }
+  const key = request.mode === 'navigate' && MAIN.includes(url.pathname) ? '/pos/' : url.pathname;
   if (!ASSETS.has(key) || (request.mode !== 'navigate' && url.search)) return;
   event.respondWith(caches.open(CACHE).then(cache => cache.match(ASSETS.get(key)))
     .then(saved => saved ?? fetch(request)));

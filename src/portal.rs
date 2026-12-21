@@ -148,7 +148,7 @@ fn login(db:Stored<Orders>,who:Signal<Option<Session>>)->AnyElement{
             error.set(String::new());
             if n!=6{return;}
             let raw=typed.get();typed.set(String::new());
-            match db.with(|d|d.login(selected.get(),Role::Manager,&raw)){
+            match db.with(|d|crate::durable_write(d,|d|d.login(selected.get(),Role::Manager,&raw))){
                 Ok(s)=>who.set(Some(s)),Err(e)=>error.set(e)
             }
         }));
@@ -172,17 +172,17 @@ fn welcome(db:Stored<Orders>,who:Signal<Option<Session>>,adding:Option<(Hub,crat
     let trial=match Orders::open(None){Ok(d)=>stored(d),Err(e)=>return base(line(e,14.,NAVY))};
     let demo_owner=signal(None::<Session>);
     let step=signal(0u8);
-    let name=signal("Vie POS".to_owned());
+    let name=signal(String::new());
     let from_scratch=signal(false);
     let include_samples=signal(false);
-    let chosen=signal(0usize);
+    let chosen=signal(INDUSTRIES.len());
     let error=signal(String::new());
     let use_demo=signal(false);
     let typed=signal(String::new());
     let staged=signal(String::new());
     dynamic(move||{
         let i=chosen.get();
-        let (title,ids)=INDUSTRIES[i];
+        let (title,ids)=INDUSTRIES.get(i).copied().unwrap_or(("Chưa chọn ngành",&[]));
         let icon=move|index:usize,h:f32|image(nsh_core::element::ImageSrc::from(image_src(index)))
             .h(px(h)).w_full().object_fit(ResizeMode::Contain);
         let frame=view().flex_1().p_safe_area().bg(crate::theme::surface(BG)).text_color(crate::theme::foreground(NAVY));
@@ -205,11 +205,16 @@ fn welcome(db:Stored<Orders>,who:Signal<Option<Session>>,adding:Option<(Hub,crat
                 .child(strong("Bạn kinh doanh gì?",16.,NAVY))
                 .child(industries())
                 .child(error_label(error))
+                .child(cfg!(target_arch="wasm32").then(|| action("restore-browser-backup","Khôi phục từ bản sao lưu",false, move||{
+                    #[cfg(target_arch="wasm32")]
+                    if let Err(e)=crate::browser_storage::call_ui("__viePosRestore",&[]) { error.set(e); }
+                })))
                 .child(view().flex_row().gap(px(6.))
                 .child(adding.map(|(_,_,page)|action("cancel-shop","Quay lại",false,move||page.set(Page::Shops))))
                 .child(view().flex_1().child(action("welcome-next","Tiếp tục",true,move||{
                     let n=name.get();
                     if !(1..=60).contains(&n.trim().chars().count()) || n.chars().any(char::is_control){error.set("Nhập tên cửa hàng từ 1 đến 60 ký tự.".into());return;}
+                    if i>=INDUSTRIES.len(){error.set("Hãy chọn ngành hàng.".into());return;}
                     back(1);
                 }))))).into_element(),
             1=>frame.child(panel.child(scroll().flex_1().child(view().gap(px(14.))
@@ -317,7 +322,7 @@ fn welcome(db:Stored<Orders>,who:Signal<Option<Session>>,adding:Option<(Hub,crat
                             typed.set(String::new());
                             if staged.get().is_empty(){staged.set(raw);return;}
                             if raw!=staged.get(){staged.set(String::new());error.set("Hai mã PIN không khớp. Nhập lại.".into());return;}
-                            let result=db.with(|d|trial.with(|source|crate::personal::create(d,&name.get(),i,&raw,keep.then_some(&*source))));
+                            let result=db.with(|d|crate::durable_write(d,|d|trial.with(|source|crate::personal::create(d,&name.get(),i,&raw,keep.then_some(&*source)))));
                             match result{Ok(s)=>who.set(Some(s)),Err(e)=>error.set(e)}
                         })));
                 pin_frame(header,keys,Some(footer))
@@ -361,7 +366,7 @@ fn wifi_settings(target:ShopSettings,page:Signal<Page>,back_to:Page)->AnyElement
         .child(view().grid().grid_cols(2).gap(px(7.)).child(back)
             .child(action("wifi-save","Lưu Wi-Fi",true,move||{
                 visible.set(false);
-                status.set(match target.with(|d,s|d.set_wifi(s,&ssid.get(),&password.get())){
+                status.set(match target.write(|d,s|d.set_wifi(s,&ssid.get(),&password.get())){
                     Ok(()) if ssid.get().trim().is_empty()=>"Đã xóa Wi-Fi.".into(),
                     Ok(())=>"Đã lưu Wi-Fi.".into(),Err(e)=>e,
                 });
@@ -456,9 +461,22 @@ fn settings_page(p:Page,page:Signal<Page>,db:Stored<Orders>,state:Stored<Session
         .child((selected.is_some() && selected!=active).then(||{
             let selling=db.with(|d|d.shop(&state.get())).map(|s|s.name).unwrap_or_default();
             line(format!("Quầy đang bán: {selling}"),13.,MUTED)
-        })).child(details);
+        })).child(details)
+        .child((cfg!(target_arch="wasm32") && p==Page::Settings).then(browser_backup));
     crate::dashboard_ui::manager_page(page,store_bar(title,name)
         .child(action("logout","Đăng xuất",false,logout)),view().p(px(10.)).child(content))
+}
+
+fn browser_backup()->AnyElement {
+    let error=signal(String::new());
+    view().gap(px(6.))
+        .child(strong("Sao lưu dữ liệu",14.,NAVY))
+        .child(line("Đơn hàng lưu trên trình duyệt này. Nên tải bản sao định kỳ và giữ tệp ở nơi riêng tư.",12.,MUTED))
+        .child(action("backup-browser","Tải bản sao lưu",false,move||{
+            #[cfg(target_arch="wasm32")]
+            error.set(crate::browser_storage::call_ui("__viePosExport",&[]).err().unwrap_or_default());
+        }))
+        .child(error_label(error)).into_element()
 }
 
 fn shop_list(hub:Hub,cart:crate::pos::SalesCart,page:Signal<Page>)->AnyElement{
@@ -674,31 +692,4 @@ pub fn report(db:Stored<Orders>,session:Stored<Session>,print:Option<(Signal<Opt
            }
        }
     })
-}
-
-// Browser and native share the same register and SQLite schema.
-#[cfg(target_arch = "wasm32")]
-pub(crate) fn browser_demo() -> AnyElement {
-    let (db, session) = match crate::browser_storage::open() {
-        Ok(demo) => demo,
-        Err(e) => return base(line(format!("Không mở được bản thử SQLite: {e}"), 14., NAVY)),
-    };
-    let db = stored(db);
-    crate::theme::install(db);
-    let session = stored(session);
-    let cart = crate::pos::SalesCart::new(db, session);
-    let sales = signal(true);
-    view().flex_1().min_h(px(0.)).gap(px(4.))
-        .child(dynamic(move || view().flex_row().items_center().gap(px(8.)).p(px(6.))
-            .bg(crate::theme::surface(BG))
-            .child(view().flex_1().child(line("Bản thử web · Lưu trên trình duyệt này · Không thu tiền thật", 12., MUTED)))
-            .child(crate::theme::toggle(true))))
-        .child(dynamic(move || if sales.get() {
-            crate::pos::front(db, session, cart, move || sales.set(false), move || sales.set(false))
-        } else {
-            base(paper()
-                .child(store_bar("Mây Coffee · Bản thử", signal("Mây Coffee".to_string())))
-                .child(action("browser-pos-return", "Về quầy bán hàng", true, move || sales.set(true)))
-                .child(report(db, session, None)))
-        })).into_element()
 }

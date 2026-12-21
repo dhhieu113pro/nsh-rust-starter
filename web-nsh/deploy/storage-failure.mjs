@@ -6,11 +6,17 @@ assert.equal(new URL(url).hostname, '127.0.0.1', 'storage fault injection is loc
 const browser = await chromium.launch({executablePath:process.env.CHROMIUM_EXECUTABLE});
 try {
   const page = await browser.newPage();
-  const key = 'vie-pos:nsh:sqlite:v1';
+  const key = 'vie-pos:nsh:owner:v1';
   const stored = () => page.evaluate(key=>localStorage.getItem(key),key);
-  const ready = () => page.getByText('Lưu trên trình duyệt này',{exact:false}).waitFor();
+  const ready = () => page.getByText('Đăng nhập chủ cửa hàng',{exact:false}).waitFor();
   await page.goto(url);
-  await ready();
+  const press=(id)=>page.getByTestId(id).click();
+  const pin=async()=>{for(const digit of '193527')await press(`pin-${digit}`);};
+  await page.getByTestId('shop-name').fill('Hạt Mây');
+  await press('industry-0');await press('welcome-next');await press('start-empty');await press('welcome-next');
+  await pin();await press('setup-submit');await pin();await press('setup-submit');
+  await page.getByText('Thực thu hôm nay').first().waitFor();
+  await press('manager-settings');await press('logout');await ready();
   const saved = await stored();
   assert(saved?.length > 1000);
   await page.evaluate(key=> {
