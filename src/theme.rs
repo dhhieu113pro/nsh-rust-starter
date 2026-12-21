@@ -142,10 +142,10 @@ pub fn toggle(compact: bool) -> AnyElement {
             .justify_center()
             .on_press(move || {
                 let saved = t.db.with(|d| {
-                    d.0.execute("UPDATE appearance SET dark=?1 WHERE id=1", [!dark])
+                    crate::durable_write(d, |d| d.0.execute("UPDATE appearance SET dark=?1 WHERE id=1", [!dark]).map_err(|e|e.to_string()))
                 });
                 t.error.set(!matches!(saved, Ok(1)));
-                t.dark.set(!dark);
+                if matches!(saved, Ok(1)) { t.dark.set(!dark); }
             });
         let b = if compact {
             b.w(px(44.)).items_center()

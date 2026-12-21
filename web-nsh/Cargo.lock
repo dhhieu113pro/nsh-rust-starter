@@ -1999,12 +1999,14 @@ dependencies = [
  "argon2",
  "base64",
  "getrandom",
+ "js-sys",
  "nsh-base",
  "nsh-core",
  "rand_core",
  "rusqlite",
  "serde",
  "serde_json",
+ "wasm-bindgen",
 ]
 
 [[package]]

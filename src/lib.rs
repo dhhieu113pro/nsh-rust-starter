@@ -1,4 +1,6 @@
 mod auth;
+#[cfg(target_arch = "wasm32")]
+mod browser_storage;
 mod catalog;
 mod catalog_ui;
 mod customize;
@@ -88,7 +90,7 @@ pub fn App() -> impl IntoElement {
 #[cfg(target_arch = "wasm32")]
 #[component]
 pub fn App() -> impl IntoElement {
-    portal::browser_demo()
+    browser_storage::mount()
 }
 
 
@@ -96,4 +98,13 @@ pub fn App() -> impl IntoElement {
 fn sql_usize(row: &rusqlite::Row<'_>, column: usize) -> rusqlite::Result<usize> {
     let value: i64 = row.get(column)?;
     usize::try_from(value).map_err(|_| rusqlite::Error::IntegralValueOutOfRange(column, value))
+}
+
+// Native SQLite already commits writes to disk. The browser acknowledges an
+// operation only after it checkpoints the same SQLite database locally.
+fn durable_write<T>(db: &mut orders::Orders, operation: impl FnOnce(&mut orders::Orders) -> Result<T,String>) -> Result<T,String> {
+    #[cfg(target_arch = "wasm32")]
+    { browser_storage::write(db, operation) }
+    #[cfg(not(target_arch = "wasm32"))]
+    { operation(db) }
 }

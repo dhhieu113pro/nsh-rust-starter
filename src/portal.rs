@@ -654,7 +654,7 @@ pub fn report(db:Stored<Orders>,session:Stored<Session>,print:Option<(Signal<Opt
                         },13.,NAVY))
                         .child(field("refund-reason","Lý do hoàn tiền",why))
                         .child(action("confirm-refund","Đã trả tiền, lưu hoàn tiền",true,move||
-                            match db.with(|d|d.refund(&session.get(),id,&why.get())){
+                            match db.with(|d|crate::durable_write(d,|d|d.refund(&session.get(),id,&why.get()))){
                                 Ok(())=>{refunding.set(None);msg.set(format!("Đã lưu hoàn tiền đơn #{id:04}."));refresh.update(|v|*v+=1);},
                                 Err(e)=>msg.set(e),
                             }))
@@ -676,11 +676,10 @@ pub fn report(db:Stored<Orders>,session:Stored<Session>,print:Option<(Signal<Opt
     })
 }
 
-// Browser preview deliberately opens a disposable demo, not a new production
-// database. Until browser persistence is verified, don't accept real sales.
+// Browser and native share the same register and SQLite schema.
 #[cfg(target_arch = "wasm32")]
 pub(crate) fn browser_demo() -> AnyElement {
-    let (db, session) = match crate::personal::demo("Mây Coffee", 0) {
+    let (db, session) = match crate::browser_storage::open() {
         Ok(demo) => demo,
         Err(e) => return base(line(format!("Không mở được bản thử SQLite: {e}"), 14., NAVY)),
     };
@@ -692,7 +691,7 @@ pub(crate) fn browser_demo() -> AnyElement {
     view().flex_1().min_h(px(0.)).gap(px(4.))
         .child(dynamic(move || view().flex_row().items_center().gap(px(8.)).p(px(6.))
             .bg(crate::theme::surface(BG))
-            .child(view().flex_1().child(line("Bản thử web · Đơn thử mất khi tải lại · Không thu tiền thật", 12., MUTED)))
+            .child(view().flex_1().child(line("Bản thử web · Lưu trên trình duyệt này · Không thu tiền thật", 12., MUTED)))
             .child(crate::theme::toggle(true))))
         .child(dynamic(move || if sales.get() {
             crate::pos::front(db, session, cart, move || sales.set(false), move || sales.set(false))

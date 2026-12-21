@@ -2,7 +2,7 @@ import assert from 'node:assert/strict';
 import {mkdir} from 'node:fs/promises';
 import {chromium} from 'playwright';
 
-const url = process.env.VIE_POS_URL ?? 'http://127.0.0.1:9181/';
+const url = process.env.VIE_POS_URL ?? 'http://127.0.0.1:9181/pos/';
 const wide = process.env.VIE_POS_MOBILE !== '1';
 const headless = process.env.CHROMIUM_EXECUTABLE;
 const viewport = wide ? {width:1440,height:900} : {width:390,height:844};
@@ -25,13 +25,18 @@ const show=async text=>page.getByText(text,{exact:false}).first().waitFor({state
 const pause=async (stage)=>{console.log('PASS '+stage); await page.waitForTimeout(850);};
 try {
  const response=await page.goto(url);assert(response?.ok(),'package did not serve');
- await show('Mây Coffee');await show('Đơn thử mất khi tải lại');
+ await show('Mây Coffee');await show('Lưu trên trình duyệt này');
  await show('Matcha latte');await pause('shared NSH register renders in Chromium');
  await click('Chuyển sang giao diện tối');
  await button('Chuyển sang giao diện sáng').waitFor({state:'visible'});
  await pause('dark mode from shared Rust theme');
  await click('Chuyển sang giao diện sáng');
- if(process.env.VIE_POS_OFFLINE==='1')await context.setOffline(true);
+ const offline=process.env.VIE_POS_OFFLINE==='1';
+ if(offline) {
+   await page.waitForFunction(()=>!!navigator.serviceWorker.controller);
+   await show('Sẵn sàng offline');
+   await context.setOffline(true);
+ }
  await click('Tùy chọn Matcha latte');
  await press('size-L');
  await press('sugar-30');
@@ -43,6 +48,8 @@ try {
  await click('Xem đơn');await show('Ghi chú: Để topping riêng');
  await click('Giữ đơn');
  await click('Lưu đơn giữ');await show('Đã giữ đơn');
+ await page.reload({waitUntil:'domcontentloaded'});
+ await show('Lưu trên trình duyệt này');
  await click('Đơn giữ');await click('Mở lại đơn');
  await show('Ghi chú: Để topping riêng');await show('Trân châu');await show('Đường 30% · Đá 100%');await show('58.000 ₫');
  await pause('held order reopened with options intact');
@@ -57,6 +64,18 @@ try {
  await press(`order-details-${id}`);await press(`receipt-preview-${id}`);
  await show('PHIẾU ĐÃ THANH TOÁN');await show('58.000 ₫');
  await pause('paid receipt and total verified');
+ await page.reload({waitUntil:'domcontentloaded'});
+ await show('Lưu trên trình duyệt này');
+ await press('report-tab');await show('Báo cáo doanh thu');
+ await press(`order-details-${id}`);await press(`receipt-preview-${id}`);
+ await show('PHIẾU ĐÃ THANH TOÁN');await show('58.000 ₫');
+ await pause(offline?'paid receipt survived offline reload':'paid receipt survived reload');
+ if(offline)await context.setOffline(false);
+ const second=await context.newPage();
+ await second.goto(url);
+ await second.getByText('Vie POS đang mở ở thẻ khác.',{exact:false}).waitFor({timeout:15000});
+ await second.close();
+ await pause('second tab blocked from writing');
  assert.deepEqual(errors,[]);
 } catch(error) {
  console.log('Visible UI at failure:\n'+(await page.locator('body').innerText()).slice(0,6500));
