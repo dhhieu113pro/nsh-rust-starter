@@ -20,9 +20,9 @@ const mark=async(s)=>{console.log('PASS '+s);await page.waitForTimeout(600);};
 const verifyReceipt=async(p)=>{
   await press(p,'manager-report');
   await show(p,'Tổng thu: 74.000 ₫');
-  await press(p,'order-details-1');await press(p,'receipt-preview-1');
-  await show(p,'PHIẾU ĐÃ THANH TOÁN');await show(p,'Quán Trà Mây');
-  await press(p,'close-print-preview');
+  await press(p,'order-details-1');
+  await show(p,'Cà phê sữa đá ×1');
+  await show(p,'Matcha latte ×1');
 };
 try {
  await page.addInitScript(()=>{
@@ -31,7 +31,7 @@ try {
  await page.goto(url);
  await show(page,'Chào mừng đến với Vie POS');
  assert.equal(await page.getByText(/Bản thử web|Mở bản cũ|Sẵn sàng offline/).count(),0);
- await page.getByTestId('shop-name').fill('Quán Trà Mây');
+ await page.getByTestId('shop-name').locator('input').fill('Quán Trà Mây');
  await press(page,'welcome-next');await show(page,'Hãy chọn ngành hàng.');
  await press(page,'industry-0');await press(page,'welcome-next');
  await press(page,'start-empty');
@@ -57,7 +57,7 @@ try {
 
  await press(page,'manager-home');await press(page,'manager-settings');
  await press(page,'my-shops');await press(page,'add-shop');
- await page.getByTestId('shop-name').fill('Tiệm Bánh Trăng');
+ await page.getByTestId('shop-name').locator('input').fill('Tiệm Bánh Trăng');
  await press(page,'industry-3');await press(page,'welcome-next');await press(page,'start-empty');
  await press(page,'welcome-next');await press(page,'create-shop');
  await show(page,'Tiệm Bánh Trăng');await show(page,'Thực thu hôm nay');

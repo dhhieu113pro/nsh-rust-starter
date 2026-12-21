@@ -12,7 +12,7 @@ try {
   await page.goto(url);
   const press=(id)=>page.getByTestId(id).click();
   const pin=async()=>{for(const digit of '193527')await press(`pin-${digit}`);};
-  await page.getByTestId('shop-name').fill('Hạt Mây');
+  await page.getByTestId('shop-name').locator('input').fill('Hạt Mây');
   await press('industry-0');await press('welcome-next');await press('start-empty');await press('welcome-next');
   await pin();await press('setup-submit');await pin();await press('setup-submit');
   await page.getByText('Thực thu hôm nay').first().waitFor();
