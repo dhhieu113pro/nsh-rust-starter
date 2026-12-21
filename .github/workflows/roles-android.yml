@@ -1,7 +1,14 @@
-name: Android 3-role test and recording
+name: Android UI test and recording
 on:
   push:
     branches: [feature/roles-android, feature/menu-options, feature/receipt-printing, feature/menu-admin, feature/pos-operations, feature/pos-hold, feature/pos-discount]
+  pull_request:
+    branches: [main]
+    paths:
+      - 'OwnerFlow.ts'
+      - 'NativeRecord.test.tsx'
+      - 'scripts/record-android-roles.sh'
+      - '.github/workflows/roles-android.yml'
   workflow_dispatch:
 
 permissions:
@@ -47,7 +54,7 @@ jobs:
           echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' | sudo tee /etc/udev/rules.d/99-kvm4all.rules
           sudo udevadm control --reload-rules
           sudo udevadm trigger --name-match=kvm
-      - name: Native Android role checkout and recorded proof
+      - name: Native Android checkout and recorded proof
         uses: ReactiveCircus/android-emulator-runner@a421e43855164a8197daf9d8d40fe71c6996bb0d
         with:
           api-level: 35
@@ -58,6 +65,7 @@ jobs:
           emulator-boot-timeout: 900
           script: bash scripts/record-android-roles.sh
         env:
+          RECORD_OWNER: ${{ github.event_name == 'pull_request' || github.ref_name == 'main' }}
           RECORD_DISCOUNT: ${{ github.ref_name == 'feature/pos-discount' }}
           RECORD_HELD: ${{ github.ref_name == 'feature/pos-hold' }}
           RECORD_OPERATIONS: ${{ github.ref_name == 'feature/pos-operations' }}
@@ -65,7 +73,7 @@ jobs:
       - uses: actions/upload-artifact@v4
         if: always()
         with:
-          name: ${{ github.ref_name == 'feature/pos-discount' && 'vie-pos-android-discount' || github.ref_name == 'feature/pos-hold' && 'vie-pos-android-held' || github.ref_name == 'feature/pos-operations' && 'vie-pos-android-operations' || github.ref_name == 'feature/menu-admin' && 'vie-pos-android-menu-admin' || 'vie-pos-android-3-roles' }}
+          name: ${{ (github.event_name == 'pull_request' || github.ref_name == 'main') && 'vie-pos-android-owner-checkout' || github.ref_name == 'feature/pos-discount' && 'vie-pos-android-discount' || github.ref_name == 'feature/pos-hold' && 'vie-pos-android-held' || github.ref_name == 'feature/pos-operations' && 'vie-pos-android-operations' || github.ref_name == 'feature/menu-admin' && 'vie-pos-android-menu-admin' || 'vie-pos-android-3-roles' }}
           path: test-recordings/
           if-no-files-found: ignore
           retention-days: 7
