@@ -460,7 +460,7 @@ pub fn front(db:Stored<Orders>, session:Stored<Session>, cart:SalesCart, logout:
                             .child(button().test_id("confirm-void").accessibility_label(Some("Xác nhận hủy đơn".into()))
                                 .min_h(px(44.)).items_center().justify_center().rounded(px(10.)).bg(crate::theme::surface(0xb42a29))
                                 .child(content("confirm-void","Hủy đơn".into(),WHITE,13.)).on_press(move||{
-                                    match db.with(|d|d.void_cart(&session.get(),&basket.get(),&void_reason.get(),current_held.get())){
+                                    match db.with(|d|crate::durable_write(d,|d|d.void_cart(&session.get(),&basket.get(),&void_reason.get(),current_held.get()))){
                                         Ok(id)=>{reset_payment();basket.set(Vec::new());discount.set(Discount::None);
                                             current_held.set(None);held_name.set(String::new());return_to_menu();
                                             notice.set(format!("Đã hủy đơn tạm #{id:04}."));},
@@ -485,7 +485,7 @@ pub fn front(db:Stored<Orders>, session:Stored<Session>, cart:SalesCart, logout:
                                 let name=held_name.get();
                                 // Resolve untouched names from the committed row ID, even if another till saved first.
                                 let label=if name==auto_name.get(){""}else{name.trim()};
-                                match db.with(|d|d.hold_discounted(&session.get(),current_held.get(),label,&basket.get(),discount.get())){
+                                match db.with(|d|crate::durable_write(d,|d|d.hold_discounted(&session.get(),current_held.get(),label,&basket.get(),discount.get()))){
                                     Ok(id)=>{reset_payment();basket.set(Vec::new());discount.set(Discount::None);
                                         current_held.set(None);held_name.set(String::new());return_to_menu();
                                         notice.set(format!("Đã giữ đơn #{id:04}."));},
@@ -665,7 +665,7 @@ pub fn front(db:Stored<Orders>, session:Stored<Session>, cart:SalesCart, logout:
                             }else{None};
                             let reduction=discount.get();
                             let amount=match reduction.price(details(&selected).1){Ok(p)=>p.due,Err(e)=>{fault.set(e);return;}};
-                            match db.with(|d|d.checkout_discounted(&session.get(),&selected,method,given,current_held.get(),reduction)) {
+                            match db.with(|d|crate::durable_write(d,|d|d.checkout_discounted(&session.get(),&selected,method,given,current_held.get(),reduction))) {
                                 Ok(id)=>{printer.message.set(String::new());reset_payment();basket.set(Vec::new());discount.set(Discount::None);current_held.set(None);held_name.set(String::new());review.set(false);fault.set(String::new());notice.set(format!("Đã lưu đơn #{id:04} · {}",dong(amount)));},
                                 Err(e)=>fault.set(e),
                             }

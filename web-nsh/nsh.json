@@ -1,7 +1,10 @@
 {
-  "name": "Vie POS · Mây Coffee",
+  "name": "Vie POS",
   "id": "dev.vieai.viepos.web",
-  "version": "0.4.0",
+  "version": "0.5.0",
   "rust": ".",
-  "root": "App"
+  "root": "App",
+  "web": {
+    "base": "/pos/"
+  }
 }

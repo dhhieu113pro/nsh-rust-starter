@@ -31,7 +31,7 @@ pub fn shop_info(db:Stored<Orders>,s:Stored<Session>,saved_name:Signal<String>)-
         .child(field("shop-name","Tên cửa hàng",store_name))
         .child(field("shop-phone","Số điện thoại cửa hàng",phone))
         .child(choice("shop-save","Lưu thông tin cửa hàng",true,move||{
-            status.set(match db.with(|d|d.set_shop(&s.get(),&store_name.get(),&phone.get())){
+            status.set(match db.with(|d|crate::durable_write(d,|d|d.set_shop(&s.get(),&store_name.get(),&phone.get()))){
                 Ok(())=>{saved_name.set(store_name.get().trim().to_owned());"Đã lưu thông tin cửa hàng.".into()},Err(e)=>e});
         }))
         .child(text(move||status.get()).text_size(px(13.)))
@@ -51,11 +51,11 @@ pub fn printer_settings(target:crate::shops::ShopSettings)->AnyElement{
         .child(field("printer-ip","Địa chỉ IP, ví dụ 192.168.1.100",ip))
         .child(field("printer-port","Cổng TCP (thường là 9100)",port))
         .child(choice("printer-save","Lưu máy in LAN",true,move||{
-            status.set(match printing::endpoint(&ip.get(),&port.get()).and_then(|a|target.with(|d,s|d.set_printer(s,Some(a)))){
+            status.set(match printing::endpoint(&ip.get(),&port.get()).and_then(|a|target.write(|d,s|d.set_printer(s,Some(a)))){
                 Ok(())=>"Đã bật máy in LAN.".into(),Err(e)=>e});
         }))
         .child(choice("printer-reset","Dùng mô phỏng",false,move||{
-            status.set(match target.with(|d,s|d.set_printer(s,None)){
+            status.set(match target.write(|d,s|d.set_printer(s,None)){
                 Ok(())=>{ip.set(String::new());port.set("9100".into());"Đang dùng mô phỏng.".into()},Err(e)=>e});
         }))
         .child(text(move||status.get()).text_size(px(13.)).text_color(crate::theme::foreground(NAVY)))
@@ -86,6 +86,24 @@ impl PrintState {
 
     pub fn send(self, db:Stored<Orders>, s:Stored<Session>, slip:Slip) {
         if self.busy.get(){return;}
+        #[cfg(target_arch = "wasm32")]
+        {
+            let _=s;
+            if !db.with(|d|crate::browser_storage::identity(d).is_some()){
+                self.message.set("Đã in mô phỏng.".into());
+                return;
+            }
+            self.message.set(match crate::browser_storage::call_ui("__viePosPrint",&[slip.lines().join("\n").into()]){
+                Ok(())=>"Đã mở hộp thoại in.".into(),
+                Err(e)=>e,
+            });
+        }
+        #[cfg(not(target_arch = "wasm32"))]
+        self.send_native(db,s,slip);
+    }
+
+    #[cfg(not(target_arch = "wasm32"))]
+    fn send_native(self, db:Stored<Orders>, s:Stored<Session>, slip:Slip) {
         let target=match db.with(|d|d.printer(&s.get())) {
             Ok(p)=>p,Err(e)=>{self.message.set(e);return;}
         };
@@ -97,11 +115,6 @@ impl PrintState {
             return;
         };
         self.send_network(address, slip);
-    }
-
-    #[cfg(target_arch = "wasm32")]
-    fn send_network(self, _: std::net::SocketAddrV4, _: Slip) {
-        self.message.set("Trình duyệt không in thẳng qua mạng. Hãy dùng in mô phỏng.".into());
     }
 
     #[cfg(not(target_arch = "wasm32"))]

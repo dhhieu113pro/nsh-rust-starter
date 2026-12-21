@@ -251,6 +251,8 @@ fn add(
     .map_err(err)?;
     crate::personal::setup(&tx, name, industry, trial)?;
     tx.commit().map_err(err)?;
+    #[cfg(target_arch="wasm32")]
+    if crate::browser_storage::identity(primary).is_some(){crate::browser_storage::mark(&child,&id.to_string())?;}
     primary
         .0
         .execute(
@@ -258,11 +260,19 @@ fn add(
             params![id, s.id(), name, title],
         )
         .map_err(err)?;
+    #[cfg(target_arch="wasm32")]
+    if crate::browser_storage::identity(primary).is_some(){crate::browser_storage::checkpoint(&[primary,&child])?;}
     Ok((id, child))
 }
 fn open_linked(primary: &Orders, s: &Session, id: i64) -> Result<Orders, String> {
     if id <= 0 || !list(primary, s)?.iter().any(|e| e.id == id) {
         return Err(auth::DENIED.into());
+    }
+    #[cfg(target_arch="wasm32")]
+    if crate::browser_storage::identity(primary).is_some(){
+        let child=crate::browser_storage::open_shop(id)?;
+        auth::linked_session(&child.0)?;
+        return Ok(child);
     }
     let file = path(primary, id)
         .filter(|p| p.is_file())
@@ -309,6 +319,18 @@ pub enum ShopSettings {
 }
 
 impl ShopSettings {
+    pub fn write<T>(self,op:impl FnOnce(&Orders,&Session)->Result<T,String>)->Result<T,String>{
+        self.with(|db,session|{
+            #[cfg(target_arch="wasm32")]
+            let before=db.0.total_changes();
+            let result=op(db,session);
+            #[cfg(target_arch="wasm32")]
+            {crate::browser_storage::finish(db,before,result)}
+            #[cfg(not(target_arch="wasm32"))]
+            {result}
+        })
+    }
+
     pub fn with<T>(
         self,
         op: impl FnOnce(&Orders, &Session) -> Result<T, String>,
@@ -375,12 +397,11 @@ impl Hub {
             if let Some(entry) = entries.iter_mut().find(|e| e.id == id && e.name != name) {
                 self.main
                     .with(|d| {
-                        d.0.execute(
+                        crate::durable_write(d,|d|d.0.execute(
                             "UPDATE linked_shops SET name=?1 WHERE id=?2 AND owner=?3",
                             params![name, id, self.owner.get().id()],
-                        )
-                    })
-                    .map_err(err)?;
+                        ).map_err(err))
+                    })?;
                 entry.name = name;
             }
         }
@@ -411,7 +432,7 @@ impl Hub {
             let next = self.main.with(|d| open_linked(d, &owner, id))?;
             self.cache.with(|c| c.insert(id, next));
         }
-        self.main.with(|d|d.0.execute("INSERT INTO active_shop VALUES(?1,?2) ON CONFLICT(owner) DO UPDATE SET shop=excluded.shop",params![owner.id(),id])).map_err(err)?;
+        self.main.with(|d|crate::durable_write(d,|d|d.0.execute("INSERT INTO active_shop VALUES(?1,?2) ON CONFLICT(owner) DO UPDATE SET shop=excluded.shop",params![owner.id(),id]).map_err(err)))?;
         self.slot.with(|slot| {
             self.cache.with(|c| {
                 // The inactive slot is a spare in-memory connection while the primary is open.

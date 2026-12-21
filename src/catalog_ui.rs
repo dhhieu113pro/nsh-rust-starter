@@ -427,7 +427,7 @@ pub fn screen(db:Stored<Orders>,session:Stored<Session>)->AnyElement{
                         .child(editor_action("item-cancel","Quay lại",Icon::Back,false,close))
                         .child(editor_action("item-preview","Xem trước",Icon::Eye,false,move||{flash.set(String::new());preview.set(true);}))
                         .child(editor_action("item-save","Lưu",Icon::Save,true,move||{
-                            let result=get_product(Vec::new()).and_then(|p|db.with(|d|d.save_product(&session.get(),editing,&p)));
+                            let result=get_product(Vec::new()).and_then(|p|db.with(|d|crate::durable_write(d,|d|d.save_product(&session.get(),editing,&p))));
                             match result{Ok(())=>{edit.set(Edit::List);query.set(String::new());filter.set(None);flash.set("Đã lưu sản phẩm.".into());},Err(e)=>flash.set(e)}
                         })))
                     .child(when(move||gallery.get(),move||photo_sheet(db,photo,gallery,pick,&[])))
@@ -481,7 +481,7 @@ pub fn screen(db:Stored<Orders>,session:Stored<Session>)->AnyElement{
                                 .items_center().justify_center().flex_row().gap(px(5.)).child(Icon::Trash.draw(0xb42a29,17.)).child(label(if confirm{"Xác nhận xóa danh mục"}else{"Xóa danh mục"},14.,0xb42a29))
                                 .on_press(move||{
                                     if !confirm {deleting.set(true);return;}
-                                    match db.with(|d|d.delete_group(&session.get(),key)){
+                                    match db.with(|d|crate::durable_write(d,|d|d.delete_group(&session.get(),key))){
                                         Ok(())=>{filter.set(None);close();flash.set("Đã xóa danh mục.".into());},
                                         Err(e)=>flash.set(e),
                                     }
@@ -490,7 +490,7 @@ pub fn screen(db:Stored<Orders>,session:Stored<Session>)->AnyElement{
                     .child(view().grid().grid_cols(2).gap(px(6.))
                         .child(editor_action("group-back","Quay lại",Icon::Back,false,close))
                         .child(editor_action("group-save","Lưu danh mục",Icon::Save,true,move||{
-                            match db.with(|d|d.save_group(&session.get(),id,&name.get(),category.get(),photo.get().as_deref())){
+                            match db.with(|d|crate::durable_write(d,|d|d.save_group(&session.get(),id,&name.get(),category.get(),photo.get().as_deref()))){
                                 Ok(())=>{close();query.set(String::new());flash.set("Đã lưu danh mục.".into());},
                                 Err(e)=>flash.set(e),
                             }
@@ -509,7 +509,7 @@ pub fn screen(db:Stored<Orders>,session:Stored<Session>)->AnyElement{
                     .child(view().grid().grid_cols(2).gap(px(6.))
                         .child(editor_action("topping-cancel","Quay lại",Icon::Back,false,close))
                         .child(editor_action("topping-save","Lưu topping",Icon::Save,true,move||{
-                            let result=number(medium.get()).and_then(|price|db.with(|d|d.save_topping(&session.get(),id,&name.get(),price,active.get(),photo.get().as_deref())));
+                            let result=number(medium.get()).and_then(|price|db.with(|d|crate::durable_write(d,|d|d.save_topping(&session.get(),id,&name.get(),price,active.get(),photo.get().as_deref()))));
                             match result{Ok(())=>{edit.set(Edit::List);query.set(String::new());flash.set("Đã lưu topping.".into());},Err(e)=>flash.set(e)}
                         })))
                     .child(when(move||gallery.get(),move||photo_sheet(db,photo,gallery,pick,&EXTRA_ART))).into_element()
