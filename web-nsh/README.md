@@ -26,12 +26,12 @@ Giới hạn ảnh SQLite 2 MiB trước mã hóa; dung lượng của trình du
 Chụp nguyên trạng trang HTML từ `/pos` thành tệp `pos`, cùng thư mục `pos-demo-assets` của bản đang chạy; không chép dữ liệu khách từ trình duyệt. Sau đó:
 
 ```sh
-python deploy/release.py '.nsh/out/Vie POS · Mây Coffee' LEGACY_SNAPSHOT RELEASE_DIRECTORY
+python deploy/release.py '.nsh/out/Vie POS · Mây Coffee' LEGACY_SNAPSHOT RELEASE_DIRECTORY --cloudflare-zip Vie-POS.zip
 python deploy/test-server.py RELEASE_DIRECTORY
 VIE_POS_OFFLINE=1 npm run test:e2e
 VIE_POS_OFFLINE=1 VIE_POS_MOBILE=1 npm run test:e2e
 ```
 
-Dùng một tên đích chưa tồn tại. Bản đưa lên chỉ chứa `/pos/`, `/pos-sw.js` và `/pos-demo-assets/`. Không đổi Worker trang chủ hoặc mở rộng routes. Giữ đường dẫn `/pos/legacy/` cùng origin, để mở demo cũ và dữ liệu đã nằm trong IndexedDB. Hai kho dữ liệu độc lập, không tự nhập đơn thử của bản cũ vào SQLite. Nếu bản cũ còn trong cache, tải lại sau khi trình duyệt cập nhật service worker. Bản mới chỉ kích hoạt sau khi đã tải và kiểm tra đủ tệp; có thể dùng offline sau lần tải thành công đầu tiên.
+Dùng một tên đích chưa tồn tại. Giữ `index.html` ở gốc ZIP để Cloudflare nhận diện gói; đây chỉ là chuyển hướng trên hostname độc lập của Worker. Các tài nguyên của ứng dụng nằm tại `/pos/`, `/pos-sw.js` và `/pos-demo-assets/`. Kiểm tra trên Worker staging trước khi cập nhật Worker public. Không đổi Worker trang chủ hoặc mở rộng routes. Giữ đường dẫn `/pos/legacy/` cùng origin, để mở demo cũ và dữ liệu đã nằm trong IndexedDB. Hai kho dữ liệu độc lập, không tự nhập đơn thử của bản cũ vào SQLite. Nếu bản cũ còn trong cache, tải lại sau khi trình duyệt cập nhật service worker. Bản mới chỉ kích hoạt sau khi đã tải và kiểm tra đủ tệp; có thể dùng offline sau lần tải thành công đầu tiên.
 
 Chạy `deploy/cutover.mjs` với symlink trỏ vào snapshot cũ và đường dẫn tuyệt đối đến thư mục phát hành để diễn tập một trình duyệt quay lại. Giữ bản Cloudflare hiện tại để rollback; không xóa kho dữ liệu trình duyệt khi rollback.
