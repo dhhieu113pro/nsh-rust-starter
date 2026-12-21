@@ -342,7 +342,7 @@ pub fn demo(name: &str, industry: usize) -> Result<(Orders, Session), String> {
         db.0.execute("UPDATE pos_sales SET placed_at=datetime('now','+7 hours','start of day',?1,
             CASE WHEN ?2=0 THEN printf('+%d minutes', (CAST(strftime('%H','now','+7 hours') AS INTEGER)*60+
                 CAST(strftime('%M','now','+7 hours') AS INTEGER)) * ?3/3) ELSE printf('+%d hours',4+4*?3) END,
-            '-7 hours') WHERE order_id=?4",params![format!("-{} days",(8-n)/3),(8-n)/3,n%3+1,id]).map_err(err)?;
+            '-7 hours') WHERE order_id=?4",params![format!("-{} days",(8-n)/3),((8-n)/3) as i64,(n%3+1) as i64,id]).map_err(err)?;
     }
     Ok((db, owner))
 }

@@ -112,7 +112,7 @@ impl Orders {
             "SELECT datetime(?1,'+7 hours','start of day','-7 hours'),
                     datetime(?1,'+7 hours','start of day','+1 day','-7 hours'),
                     strftime('%d/%m/%Y',?1,'+7 hours'),CAST(strftime('%H',?1,'+7 hours') AS INTEGER)",
-            [now],|r|Ok((r.get(0)?,r.get(1)?,r.get(2)?,r.get(3)?)))?;
+            [now],|r|Ok((r.get(0)?,r.get(1)?,r.get(2)?,crate::sql_usize(r,3)?)))?;
         let mut shifts=tx.prepare("SELECT sh.id,u.name,
                 strftime(CASE WHEN sh.started_at<?1 THEN '%d/%m %H:%M' ELSE '%H:%M' END,sh.started_at,'+7 hours'),
                 strftime('%H:%M',sh.ended_at,'+7 hours'),
@@ -146,7 +146,7 @@ impl Orders {
                 let sale=Sale{id:r.get(0)?,time:r.get(1)?,seller:r.get(2)?,items:r.get(3)?,
                     amount:r.get(4)?,payment:Payment::from_key(&r.get::<_,String>(5)?),refunded:r.get(6)?,shift:r.get(7)?};
                 sales+=sale.amount;
-                net[r.get::<_,usize>(8)?]+=sale.amount;
+                net[crate::sql_usize(r,8)?]+=sale.amount;
                 if let Some(&i)=sale.shift.and_then(|id|by_id.get(&id)) {
                     shifts[i].count+=1;
                     shifts[i].sales+=sale.amount;
@@ -162,7 +162,7 @@ impl Orders {
         while let Some(row) = rows.next()? {
             let amount: i64 = row.get(1)?;
             refunds += amount;
-            net[row.get::<_, usize>(0)?] -= amount;
+            net[crate::sql_usize(row,0)?] -= amount;
         }
         let carts = tx
             .prepare(

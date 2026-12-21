@@ -20,14 +20,16 @@ mod pos;
 mod printing;
 mod print_ui;
 
-use nsh_core::{element::desktop::window as app_window, prelude::*};
-use orders::Orders;
+use nsh_core::prelude::*;
+#[cfg(not(target_arch = "wasm32"))]
+use {nsh_core::element::desktop::window as app_window, orders::Orders};
 
 #[native_module("vie-pos/native")]
 fn native(registry: &mut Registry) {
     registry.register::<App>();
 }
 
+#[cfg(not(target_arch = "wasm32"))]
 fn open_local() -> Result<Orders, String> {
     let Some(dir) = data_dir() else { return Orders::open(None); };
     std::fs::create_dir_all(&dir).map_err(|err| err.to_string())?;
@@ -49,6 +51,7 @@ fn windows_launch_size_fits_portrait_laptop_and_large_displays() {
 }
 
 /// The native Vie POS window.
+#[cfg(not(target_arch = "wasm32"))]
 #[component]
 pub fn App() -> impl IntoElement {
     let window = app_window().id("main").title("Vie POS".to_owned());
@@ -79,4 +82,18 @@ pub fn App() -> impl IntoElement {
         let content = portal::windows_frame(content);
         content
     })
+}
+
+// The browser mounts the same Native Shell register without a desktop window.
+#[cfg(target_arch = "wasm32")]
+#[component]
+pub fn App() -> impl IntoElement {
+    portal::browser_demo()
+}
+
+
+// SQLite integers are always signed 64-bit, whereas usize follows the target.
+fn sql_usize(row: &rusqlite::Row<'_>, column: usize) -> rusqlite::Result<usize> {
+    let value: i64 = row.get(column)?;
+    usize::try_from(value).map_err(|_| rusqlite::Error::IntegralValueOutOfRange(column, value))
 }

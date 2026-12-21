@@ -63,10 +63,26 @@ pub fn printer_settings(target:crate::shops::ShopSettings)->AnyElement{
 }
 
 #[derive(Clone, Copy)]
-pub struct PrintState { pub busy:Signal<bool>, pub message:Signal<String>, feedback:Stored<Option<Spawned<()>>>, owner:Owner }
+pub struct PrintState {
+    pub busy: Signal<bool>,
+    pub message: Signal<String>,
+    #[cfg(not(target_arch = "wasm32"))]
+    feedback: Stored<Option<Spawned<()>>>,
+    #[cfg(not(target_arch = "wasm32"))]
+    owner: Owner,
+}
 
 impl PrintState {
-    pub fn new()->Self { Self {busy:signal(false),message:signal(String::new()),feedback:stored(None),owner:Owner::current()} }
+    pub fn new()->Self {
+        Self {
+            busy: signal(false),
+            message: signal(String::new()),
+            #[cfg(not(target_arch = "wasm32"))]
+            feedback: stored(None),
+            #[cfg(not(target_arch = "wasm32"))]
+            owner: Owner::current(),
+        }
+    }
 
     pub fn send(self, db:Stored<Orders>, s:Stored<Session>, slip:Slip) {
         if self.busy.get(){return;}
@@ -80,6 +96,16 @@ impl PrintState {
                 else {"Đã in mô phỏng phiếu đã thanh toán."}.into());
             return;
         };
+        self.send_network(address, slip);
+    }
+
+    #[cfg(target_arch = "wasm32")]
+    fn send_network(self, _: std::net::SocketAddrV4, _: Slip) {
+        self.message.set("Trình duyệt không in thẳng qua mạng. Hãy dùng in mô phỏng.".into());
+    }
+
+    #[cfg(not(target_arch = "wasm32"))]
+    fn send_network(self, address: std::net::SocketAddrV4, slip: Slip) {
         self.busy.set(true);
         self.message.set("Đang gửi tới máy in…".into());
         let job=blocking(move||printing::transmit(address,&slip.escpos()));
