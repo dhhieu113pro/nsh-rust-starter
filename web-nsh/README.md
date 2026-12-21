@@ -2,7 +2,7 @@
 
 Thử nghiệm chạy **cùng UI Rust/NSH** với app native. Manifest này trỏ vào `../src/lib.rs`; danh mục, giỏ, tùy chọn, giữ đơn, thanh toán mô phỏng, in thử và giao diện sáng/tối đi qua cùng mã Rust. Không có UI React/Lit hay API thu tiền.
 
-Cài NSH CLI 0.10.1, Rust có target `wasm32-unknown-unknown`, Clang và llvm-ar. Từ thư mục này:
+Cài NSH CLI 0.10.1, Rust có target `wasm32-unknown-unknown`, Clang, llvm-ar và CLI `wasm-bindgen` 0.2.129 (khớp Cargo.lock). Từ thư mục này:
 
 ```sh
 cargo check --locked --target wasm32-unknown-unknown
