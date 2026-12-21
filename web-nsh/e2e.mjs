@@ -20,6 +20,7 @@ const errors=[];
 page.on('pageerror',error=>errors.push(String(error)));
 const button=(name)=>page.getByRole('button',{name,exact:typeof name==='string'});
 const click=async name=>button(name).first().click({timeout:9000});
+const press=async id=>page.getByTestId(id).click({timeout:9000});
 const show=async text=>page.getByText(text,{exact:false}).first().waitFor({state:'visible',timeout:15000});
 const pause=async (stage)=>{console.log('PASS '+stage); await page.waitForTimeout(850);};
 try {
@@ -32,13 +33,9 @@ try {
  await click('Chuyển sang giao diện sáng');
  if(process.env.VIE_POS_OFFLINE==='1')await context.setOffline(true);
  await click('Tùy chọn Matcha latte');
- await click(/^Size L|^L ·/);
- const radios=page.getByRole('button').filter({hasText:'30%'});
- if(await radios.count())await radios.first().click();
- else await click(/Đường.*30/);
- const ice=page.getByRole('button').filter({hasText:'100%'});
- if(await ice.count()>1)await ice.last().click();
- else await click(/Đá.*100/);
+ await press('size-L');
+ await press('sugar-30');
+ await press('ice-100');
  await click(/^Trân châu/);
  await page.getByPlaceholder('Ví dụ: Để riêng topping', {exact:true}).fill('Để topping riêng');
  await pause('size, sugar, ice, topping and customer note');
@@ -49,12 +46,17 @@ try {
  await click('Đơn giữ');await click('Mở lại đơn');
  await show('Ghi chú: Để topping riêng');await show('Trân châu');await show('Đường 30% · Đá 100%');await show('58.000 ₫');
  await pause('held order reopened with options intact');
- await click('In Phiếu');await show('CHƯA THANH TOÁN');await pause('pre-bill preview');
- await click('Đóng');
+ await press('open-prebill');await show('PHIẾU TẠM TÍNH');
+ await press('direct-prebill');
+ await show('Đã in mô phỏng phiếu tạm tính.');await pause('pre-bill preview and simulated printing');
  await click('Xác nhận đã nhận');
- await show('Đã lưu đơn');await pause('simulated checkout recorded');
- await click('Doanh thu');await show('Báo cáo doanh thu');
- await pause('sales report opened');
+ const saved=page.getByText(/Đã lưu đơn #(\d+) · 58\.000 ₫/).first();
+ await saved.waitFor({state:'visible'});
+ const id=Number((await saved.innerText()).match(/#(\d+)/)[1]);
+ await press('report-tab');await show('Báo cáo doanh thu');
+ await press(`order-details-${id}`);await press(`receipt-preview-${id}`);
+ await show('PHIẾU ĐÃ THANH TOÁN');await show('58.000 ₫');
+ await pause('paid receipt and total verified');
  assert.deepEqual(errors,[]);
 } catch(error) {
  console.log('Visible UI at failure:\n'+(await page.locator('body').innerText()).slice(0,6500));
