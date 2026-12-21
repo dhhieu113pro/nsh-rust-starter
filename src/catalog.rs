@@ -91,7 +91,7 @@ pub fn schema(db:&mut Connection)->Result<(),String>{
 fn groups(db:&Connection)->Result<Vec<Group>,String>{
     let mut stmt=db.prepare("SELECT g.id,g.name,CASE WHEN g.is_other THEN 4 ELSE g.kind END,COUNT(i.code),g.photo FROM catalog_groups g
         LEFT JOIN catalog_item_info i ON i.group_id=g.id GROUP BY g.id ORDER BY g.id").map_err(err)?;
-    stmt.query_map([],|r|Ok(Group{id:r.get(0)?,name:r.get(1)?,kind:GROUPS[r.get::<_,usize>(2)?].0,count:r.get(3)?,photo:r.get::<_,Option<String>>(4)?.map(Into::into)}))
+    stmt.query_map([],|r|Ok(Group{id:r.get(0)?,name:r.get(1)?,kind:GROUPS[crate::sql_usize(r,2)?].0,count:crate::sql_usize(r,3)?,photo:r.get::<_,Option<String>>(4)?.map(Into::into)}))
         .map_err(err)?.collect::<Result<_,_>>().map_err(err)
 }
 
@@ -146,7 +146,7 @@ pub fn load_products(db:&Connection,photos:bool)->Result<Vec<Product>,String>{
     let mut sizes=db.prepare("SELECT code,slot,name,CASE WHEN ?1 THEN photo END FROM catalog_size_info").map_err(err)?;
     let mut rows=sizes.query([photos]).map_err(err)?;
     while let Some(row)=rows.next().map_err(err)? {
-        let slot:usize=row.get(1).map_err(err)?;
+        let slot=crate::sql_usize(row,1).map_err(err)?;
         let (names,images)=variants.entry(row.get(0).map_err(err)?).or_insert_with(||(size_names(),Default::default()));
         names[slot]=row.get(2).map_err(err)?;
         images[slot]=row.get::<_,Option<String>>(3).map_err(err)?.map(Into::into);
@@ -156,7 +156,7 @@ pub fn load_products(db:&Connection,photos:bool)->Result<Vec<Product>,String>{
     stmt.query_map([photos],|r|{
         let code:String=r.get(0)?;
         let (size_names,size_photos)=variants.remove(&code).unwrap_or_else(||(size_names(),Default::default()));
-        Ok(Product{code,size_names,size_photos,name:r.get(1)?,category:GROUPS[r.get::<_,usize>(2)?].0,
+        Ok(Product{code,size_names,size_photos,name:r.get(1)?,category:GROUPS[crate::sql_usize(r,2)?].0,
         group_id:r.get(8)?,photo:r.get::<_,Option<String>>(9)?.map(Into::into),sizes:r.get(10)?,
         prices:[r.get(3)?,r.get(4)?,r.get(5)?],active:r.get(6)?,assigned:r.get(7)?,toppings:all.clone()})})
         .map_err(err)?.collect::<Result<_,_>>().map_err(err)
@@ -194,7 +194,7 @@ pub fn save_product(db:&Connection,edit:bool,p:&Product)->Result<(),String>{
         }
         db.execute("INSERT INTO catalog_size_info(code,slot,name,photo) VALUES(?1,?2,?3,?4)
             ON CONFLICT(code,slot) DO UPDATE SET name=excluded.name,photo=excluded.photo",
-            params![p.code,i,name.trim(),p.size_photos[i].as_deref()]).map_err(err)?;
+            params![p.code,i as i64,name.trim(),p.size_photos[i].as_deref()]).map_err(err)?;
     }
     tx.commit().map_err(err)
 }

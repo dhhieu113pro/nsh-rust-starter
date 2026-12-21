@@ -675,3 +675,31 @@ pub fn report(db:Stored<Orders>,session:Stored<Session>,print:Option<(Signal<Opt
        }
     })
 }
+
+// Browser preview deliberately opens a disposable demo, not a new production
+// database. Until browser persistence is verified, don't accept real sales.
+#[cfg(target_arch = "wasm32")]
+pub(crate) fn browser_demo() -> AnyElement {
+    let (db, session) = match crate::personal::demo("Mây Coffee", 0) {
+        Ok(demo) => demo,
+        Err(e) => return base(line(format!("Không mở được bản thử SQLite: {e}"), 14., NAVY)),
+    };
+    let db = stored(db);
+    crate::theme::install(db);
+    let session = stored(session);
+    let cart = crate::pos::SalesCart::new(db, session);
+    let sales = signal(true);
+    view().flex_1().min_h(px(0.)).gap(px(4.))
+        .child(dynamic(move || view().flex_row().items_center().gap(px(8.)).p(px(6.))
+            .bg(crate::theme::surface(BG))
+            .child(view().flex_1().child(line("Bản thử web · Đơn thử mất khi tải lại · Không thu tiền thật", 12., MUTED)))
+            .child(crate::theme::toggle(true))))
+        .child(dynamic(move || if sales.get() {
+            crate::pos::front(db, session, cart, move || sales.set(false), move || sales.set(false))
+        } else {
+            base(paper()
+                .child(store_bar("Mây Coffee · Bản thử", signal("Mây Coffee".to_string())))
+                .child(action("browser-pos-return", "Về quầy bán hàng", true, move || sales.set(true)))
+                .child(report(db, session, None)))
+        })).into_element()
+}
